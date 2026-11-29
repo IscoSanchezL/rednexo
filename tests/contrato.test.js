@@ -82,3 +82,8 @@ test("el contrato lleva el logo de Iskonex al inicio (solo imágenes incrustadas
   assert.doesNotMatch(generarContratoHTML({ empresa, colegio, contrato, logo: "https://x.co/a.png" }).html, /<img/, "no acepta direcciones externas");
   assert.doesNotMatch(generarContratoHTML({ empresa, colegio, contrato, logo: 'data:image/png;base64,AA"><script>' }).html, /<script>/, "no acepta inyección");
 });
+
+test("el contrato no promete factura electrónica mientras no se pueda emitir", () => {
+  const h = generarContratoHTML({ empresa, colegio, contrato }).html;
+  assert.doesNotMatch(h, /factura/i);
+});

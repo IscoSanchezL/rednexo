@@ -40,12 +40,12 @@ try {
 
   // 2) Completar datos de Iskonex (panel) y del colegio
   await p.click("button:has-text('Datos de Iskonex')");
-  const emp = { "Razón social *": "Iskonex S.A.S.", "NIT *": "900.111.222-3", "Representante legal *": "Ana Rep", "Cédula del representante *": "111", "Ciudad *": "Medellín", "Dirección *": "Calle 10 # 5-5", "Correo para notificaciones y facturación *": "legal@iskonex.co" };
+  const emp = { "Razón social *": "Iskonex S.A.S.", "NIT *": "900.111.222-3", "Representante legal *": "Ana Rep", "Cédula del representante *": "111", "Ciudad *": "Medellín", "Dirección *": "Calle 10 # 5-5", "Correo para notificaciones *": "legal@iskonex.co" };
   for (const [k, v] of Object.entries(emp)) await campo(k).fill(v);
   await p.click("button:has-text('Guardar datos de Iskonex')"); await msg("Datos guardados");
   await p.click("button:has-text('Datos de Iskonex')");
   await p.click("button:has-text('Datos legales')");
-  const col = { "Razón social del colegio *": "Colegio CT S.A.", "NIT *": "800.555.666-1", "Representante legal (rector/a) *": "Luis Rector", "Cédula del representante *": "222", "Dirección *": "Cra 7 # 1-1", "Correo para notificaciones y facturación *": "rectoria@ct.edu.co" };
+  const col = { "Razón social del colegio *": "Colegio CT S.A.", "NIT *": "800.555.666-1", "Representante legal (rector/a) *": "Luis Rector", "Cédula del representante *": "222", "Dirección *": "Cra 7 # 1-1", "Correo para notificaciones *": "rectoria@ct.edu.co" };
   for (const [k, v] of Object.entries(col)) await campo(k).fill(v);
   await p.click("button:has-text('Guardar datos legales')"); await msg("Datos legales guardados");
   const legal = (await leer("colegios/col-ct/legal"))[0];

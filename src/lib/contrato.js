@@ -8,13 +8,13 @@ export const CONTRATO_VERSION = "2026.1-borrador";
 /** Datos de Iskonex (se llenan en el panel del superadmin cuando la empresa esté constituida). */
 export const CAMPOS_EMPRESA = [
   ["razonSocial", "Razón social", true], ["nit", "NIT", true], ["representante", "Representante legal", true], ["cedulaRep", "Cédula del representante", true],
-  ["ciudad", "Ciudad", true], ["direccion", "Dirección", true], ["correo", "Correo para notificaciones y facturación", true], ["telefono", "Teléfono", false],
+  ["ciudad", "Ciudad", true], ["direccion", "Dirección", true], ["correo", "Correo para notificaciones", true], ["telefono", "Teléfono", false],
   ["cuentaPago", "Datos para pagos (banco, tipo y número de cuenta)", false],
 ];
 /** Datos de cada colegio (se piden al crearlo; se pueden completar después). */
 export const CAMPOS_COLEGIO = [
   ["razonSocial", "Razón social del colegio", true], ["nit", "NIT", true], ["representante", "Representante legal (rector/a)", true], ["cedulaRep", "Cédula del representante", true],
-  ["ciudad", "Ciudad", true], ["direccion", "Dirección", true], ["correo", "Correo para notificaciones y facturación", true], ["telefono", "Teléfono", false],
+  ["ciudad", "Ciudad", true], ["direccion", "Dirección", true], ["correo", "Correo para notificaciones", true], ["telefono", "Teléfono", false],
 ];
 
 const vacio = (v) => v == null || String(v).trim() === "";
@@ -45,7 +45,7 @@ export const CLAUSULAS = [
     "Si el número de estudiantes supera el límite del plan, EL PROVEEDOR avisará a EL COLEGIO, y las partes acordarán el cambio al plan que corresponda. Superar el límite no suspende el servicio por sí solo."]],
   ["Vigencia y renovación", ["El contrato rige desde el {{vigencia.inicio}} hasta el {{vigencia.fin}}.",
     "El contrato NO se renueva automáticamente. Para continuar, EL COLEGIO debe confirmar de forma expresa el plan y el precio de cada periodo, mediante un nuevo contrato o una confirmación escrita. EL PROVEEDOR avisará con anticipación el vencimiento."]],
-  ["Forma de pago", ["EL COLEGIO pagará el valor del plan por anticipado, dentro de los {{pago.dias}} días siguientes a la firma, mediante transferencia o el medio que EL PROVEEDOR indique ({{empresa.cuentaPago}}). EL PROVEEDOR expedirá la factura electrónica correspondiente.",
+  ["Forma de pago", ["EL COLEGIO pagará el valor del plan por anticipado, dentro de los {{pago.dias}} días siguientes a la firma, mediante transferencia o el medio que EL PROVEEDOR indique ({{empresa.cuentaPago}}).",
     "La licencia se activa o renueva cuando EL PROVEEDOR confirme el pago."]],
   ["Falta de pago y vencimiento de la licencia", ["Al vencer la licencia sin renovación, EL COLEGIO tendrá {{gracia}} días calendario de gracia: el primero con acceso completo y los siguientes solo para consultar y descargar su información, sin crear encuestas ni recibir respuestas. Terminado ese plazo, el acceso se bloquea.",
     "Los datos de EL COLEGIO se conservan {{retencion}} días más desde el bloqueo, para que pueda renovar y recuperarlos. Pasado ese plazo, EL PROVEEDOR podrá eliminarlos, previo aviso por escrito a EL COLEGIO y entrega de una copia de sus datos si la solicita."]],
@@ -87,7 +87,7 @@ export function generarContratoHTML({ empresa = {}, colegio = {}, contrato, logo
   const final = precioConDescuento(contrato.precio, contrato.descuentoPct);
   const d = {
     "empresa.razonSocial": empresa.razonSocial, "empresa.nit": empresa.nit, "empresa.representante": empresa.representante, "empresa.cedulaRep": empresa.cedulaRep,
-    "empresa.ciudad": empresa.ciudad, "empresa.direccion": empresa.direccion, "empresa.correo": empresa.correo, "empresa.cuentaPago": empresa.cuentaPago || "datos de pago indicados en la factura",
+    "empresa.ciudad": empresa.ciudad, "empresa.direccion": empresa.direccion, "empresa.correo": empresa.correo, "empresa.cuentaPago": empresa.cuentaPago || "datos de pago indicados por EL PROVEEDOR",
     "colegio.razonSocial": colegio.razonSocial, "colegio.nit": colegio.nit, "colegio.representante": colegio.representante, "colegio.cedulaRep": colegio.cedulaRep,
     "colegio.ciudad": colegio.ciudad, "colegio.direccion": colegio.direccion, "colegio.correo": colegio.correo,
     "plan.label": plan.label, "plan.tope": plan.maxEstudiantes ? `${plan.maxEstudiantes} estudiantes` : "un número de estudiantes sin tope (según lo pactado)",
