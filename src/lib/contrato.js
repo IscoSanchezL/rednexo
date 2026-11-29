@@ -47,7 +47,7 @@ export const CLAUSULAS = [
     "El contrato NO se renueva automáticamente. Para continuar, EL COLEGIO debe confirmar de forma expresa el plan y el precio de cada periodo, mediante un nuevo contrato o una confirmación escrita. EL PROVEEDOR avisará con anticipación el vencimiento."]],
   ["Forma de pago", ["EL COLEGIO pagará el valor del plan por anticipado, dentro de los {{pago.dias}} días siguientes a la firma, mediante transferencia o el medio que EL PROVEEDOR indique ({{empresa.cuentaPago}}). EL PROVEEDOR expedirá la factura electrónica correspondiente.",
     "La licencia se activa o renueva cuando EL PROVEEDOR confirme el pago."]],
-  ["Falta de pago y vencimiento de la licencia", ["Al vencer la licencia sin renovación, EL COLEGIO tendrá {{gracia}} días calendario de gracia en los que podrá consultar y descargar su información, pero no crear encuestas ni recibir respuestas. Terminado ese plazo, el acceso se bloquea.",
+  ["Falta de pago y vencimiento de la licencia", ["Al vencer la licencia sin renovación, EL COLEGIO tendrá {{gracia}} días calendario de gracia: el primero con acceso completo y los siguientes solo para consultar y descargar su información, sin crear encuestas ni recibir respuestas. Terminado ese plazo, el acceso se bloquea.",
     "Los datos de EL COLEGIO se conservan {{retencion}} días más desde el bloqueo, para que pueda renovar y recuperarlos. Pasado ese plazo, EL PROVEEDOR podrá eliminarlos, previo aviso por escrito a EL COLEGIO y entrega de una copia de sus datos si la solicita."]],
   ["Obligaciones de EL PROVEEDOR", ["Mantener la plataforma disponible con un esfuerzo razonable; aplicar medidas técnicas y organizativas de seguridad para proteger la información; separar los datos de cada colegio; brindar soporte por el canal acordado ({{soporte}}); y notificar a EL COLEGIO, sin demora injustificada, cualquier incidente de seguridad que afecte sus datos.",
     "EL PROVEEDOR no garantiza disponibilidad ininterrumpida; podrá realizar mantenimientos y procurará avisarlos."]],
@@ -79,7 +79,9 @@ function llenar(texto, datos) {
  * Arma el contrato (HTML completo, listo para imprimir).
  * contrato: { numero, plan, precio (de lista), descuentoPct, inicio (ms), meses }
  */
-export function generarContratoHTML({ empresa = {}, colegio = {}, contrato }) {
+export function generarContratoHTML({ empresa = {}, colegio = {}, contrato, logo = "" }) {
+  // Logo de Iskonex al inicio del contrato: solo una imagen incrustada (data:image/...), nunca una dirección externa.
+  const logoHtml = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(logo) ? `<div class="logo"><img src="${logo}" alt="Iskonex"></div>` : "";
   const plan = PLANES[contrato.plan] || { label: contrato.plan, maxEstudiantes: 0 };
   const inicio = aMs(contrato.inicio), fin = sumarMeses(inicio, contrato.meses || 12);
   const final = precioConDescuento(contrato.precio, contrato.descuentoPct);
@@ -105,8 +107,8 @@ export function generarContratoHTML({ empresa = {}, colegio = {}, contrato }) {
     table.p th{background:#eee;text-align:left;padding:3pt 6pt;border:1px solid #999}table.p td{border:1px solid #999;padding:3pt 6pt}table.p td:first-child{width:35%}
     mark.pend{background:#fde68a;padding:0 2px}.borrador{border:2px solid #b91c1c;color:#b91c1c;padding:6pt 10pt;margin:8pt 0;font-size:10pt;font-family:Arial,sans-serif}
     .firmas{display:flex;gap:30pt;margin-top:46pt;break-inside:avoid}.firmas div{flex:1;border-top:1px solid #000;padding-top:4pt;font-size:10pt}
-    .pie{margin-top:18pt;font-size:8.5pt;color:#666;text-align:center;font-family:Arial,sans-serif}</style></head><body>
-    <h1>CONTRATO DE LICENCIA DE USO DE LA PLATAFORMA REDNEXO</h1><div class="sub">N.° ${escapeHtml(contrato.numero)} · Plan ${escapeHtml(plan.label)}</div>
+    .logo{text-align:center;margin:0 0 10pt}.logo img{height:46pt;width:auto}.pie{margin-top:18pt;font-size:8.5pt;color:#666;text-align:center;font-family:Arial,sans-serif}</style></head><body>
+    ${logoHtml}<h1>CONTRATO DE LICENCIA DE USO DE LA PLATAFORMA REDNEXO</h1><div class="sub">N.° ${escapeHtml(contrato.numero)} · Plan ${escapeHtml(plan.label)}</div>
     ${faltan.length ? `<div class="borrador"><b>BORRADOR — datos pendientes:</b> ${faltan.map(escapeHtml).join("; ")}. No debe firmarse hasta completarlos.</div>` : ""}
     <div class="borrador" style="border-color:#555;color:#555"><b>Texto sujeto a revisión jurídica</b> (versión ${escapeHtml(CONTRATO_VERSION)}). Consulte con un abogado antes de firmar.</div>
     ${parte("EL PROVEEDOR", empresa)}${parte("EL COLEGIO", colegio)}${clausulas}

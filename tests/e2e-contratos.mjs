@@ -83,6 +83,15 @@ try {
   await p.click("button:has-text('Historial')");
   check(await msg("Contrato activado"), "el historial se ve en pantalla");
 
+  // Borrar: solo los «Emitido» (de prueba); el activo no tiene botón
+  await p.click("button:has-text('Contratos')");
+  check(await fila(c2.numero).locator("button:has-text('Borrar')").count() === 0, "un contrato activo no se puede borrar");
+  const c1 = cts[0];
+  await fila(c1.numero).locator("button:has-text('Borrar')").click();
+  check(!!(await until(async () => !(await leer("colegios/col-ct/contratos")).some((c) => c.id === c1.id))), "«Borrar» elimina un contrato emitido");
+  check((await leer("auditoria")).some((a) => a.accion === "eliminar_contrato" && a.numero === c1.numero), "el borrado queda en la bitácora");
+  check((await leer("colegios/col-ct/contratos")).some((c) => c.id === c2.id), "el otro contrato sigue ahí");
+
   // 5) Cartera
   await p.click("button:has-text('Cartera')"); await p.waitForSelector("text=Total recibido");
   check((await p.innerText("body")).includes("Total recibido: $2.520.000"), "la cartera suma lo recibido");
