@@ -1,7 +1,7 @@
 // Registro comercial de los colegios: pagos, historial de licencias y cartera. Lógica pura (sin Firebase ni React).
 import { aMs } from "./licencia.js";
 
-export const MEDIOS_PAGO = { transferencia: "Transferencia", link: "Link de pago / tarjeta", efectivo: "Efectivo / consignación", otro: "Otro" };
+export const MEDIOS_PAGO = { nequi: "Nequi", daviplata: "Daviplata", llave: "Transferencia a llave", transferencia: "Transferencia", link: "Link de pago / tarjeta", efectivo: "Efectivo / consignación", otro: "Otro" };
 
 /** Valida el formulario de un pago. Devuelve { ok, errores, pago } con el valor y la fecha ya normalizados. */
 export function validarPago(f) {

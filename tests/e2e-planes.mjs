@@ -11,7 +11,7 @@ await env.clearFirestore();
 const DIA = 86400000;
 await env.withSecurityRulesDisabled(async (c) => {
   const db = c.firestore();
-  for (const [cid, dias] of [["col-ok", 200], ["col-gr", -5]]) {
+  for (const [cid, dias] of [["col-ok", 200], ["col-gr", -2]]) {
     await setDoc(doc(db, `colegios/${cid}`), { nombre: "Colegio " + cid, licencia: { plan: "basico", vence: Timestamp.fromMillis(Date.now() + dias * DIA), graciaDias: 15, maxEstudiantes: 300 } });
     await setDoc(doc(db, `colegios/${cid}/miembros/adm@${cid}.co`), { email: `adm@${cid}.co`, role: "admin", status: "active" });
   }

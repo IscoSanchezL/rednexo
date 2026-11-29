@@ -72,3 +72,13 @@ test("entrada de historial", () => {
   const e = entradaHistorial({ accion: "renovar", licencia: { plan: "plus", maxEstudiantes: 1500, precio: 4900000, vence: { toMillis: () => 99 } }, por: "x@y.co", descuentoPct: 10 });
   assert.deepEqual(e, { accion: "renovar", plan: "plus", maxEstudiantes: 1500, precio: 4900000, descuentoPct: 10, vence: 99, contratoId: null, por: "x@y.co" });
 });
+
+test("el contrato lleva el logo de Iskonex al inicio (solo imágenes incrustadas)", () => {
+  const logo = "data:image/png;base64,iVBORw0KGgo=";
+  const con = generarContratoHTML({ empresa, colegio, contrato, logo }).html;
+  assert.match(con, /<div class="logo"><img src="data:image\/png;base64,iVBORw0KGgo=" alt="Iskonex"><\/div><h1>CONTRATO/);
+  assert.ok(con.indexOf('class="logo"') < con.indexOf("<h1>"), "el logo va antes del título");
+  assert.doesNotMatch(generarContratoHTML({ empresa, colegio, contrato }).html, /<img/, "sin logo no hay imagen");
+  assert.doesNotMatch(generarContratoHTML({ empresa, colegio, contrato, logo: "https://x.co/a.png" }).html, /<img/, "no acepta direcciones externas");
+  assert.doesNotMatch(generarContratoHTML({ empresa, colegio, contrato, logo: 'data:image/png;base64,AA"><script>' }).html, /<script>/, "no acepta inyección");
+});

@@ -82,10 +82,11 @@ service cloud.firestore {
     }
     // Un colegio suspendido (estado != 'activo') queda bloqueado para sus miembros y para su encuesta pública;
     // sus datos se conservan y solo el superadmin puede entrar.
-    // Licencia (campo opcional colegios/{cid}.licencia = { vence, graciaDias }): sin ella no hay restricción.
-    //   hasta `vence`                     → lectura y escritura
-    //   hasta `vence` + graciaDias (15)   → solo lectura
-    //   después                           → bloqueado (los datos se conservan; renovar lo reabre al instante)
+    // Licencia (campo opcional colegios/{cid}.licencia = { vence }): sin ella no hay restricción.
+    //   hasta `vence` + 1 día   → lectura y escritura (1 día de gracia con acceso completo)
+    //   hasta `vence` + 4 días  → solo lectura (3 días más)
+    //   después                 → bloqueado (los datos se conservan; renovar lo reabre al instante)
+    // Los plazos son constantes (igual que src/lib/licencia.js); ya no se lee graciaDias del colegio.
     function colegioDoc(cid) {
       return get(/databases/$(database)/documents/colegios/$(cid)).data;
     }
@@ -93,13 +94,13 @@ service cloud.firestore {
       return colegioDoc(cid).get('licencia', {}).get('vence', null);
     }
     function licGracia(cid) {
-      return duration.value(colegioDoc(cid).get('licencia', {}).get('graciaDias', 15), 'd');
+      return duration.value(4, 'd');
     }
     function licLectura(cid) {
       return licVence(cid) == null || request.time <= licVence(cid) + licGracia(cid);
     }
     function licEscritura(cid) {
-      return licVence(cid) == null || request.time <= licVence(cid);
+      return licVence(cid) == null || request.time <= licVence(cid) + duration.value(1, 'd');
     }
     // Lectura: no suspendido y licencia dentro de la gracia.
     function colegioActivo(cid) {
@@ -237,6 +238,33 @@ service cloud.firestore {
     match /plataforma/planes {
       allow read: if signedIn();
       allow write: if isSuper();
+    }
+    // Datos de pago (Nequi, Daviplata, llave): los lee cualquier sesión para mostrarlos al colegio; solo el superadmin los cambia.
+    match /plataforma/pago {
+      allow read: if signedIn();
+      allow write: if isSuper();
+    }
+    // Comprobantes de pago: el administrador del colegio los sube (aun con la licencia vencida, para poder pagar);
+    // el superadmin los revisa, aprueba o rechaza. La imagen va reducida dentro del documento (<= ~300 KB).
+    match /comprobantes/{id} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['colegioId', 'colegioNombre', 'medio', 'referencia', 'valor', 'imagen', 'estado', 'subidoPor', 'creadoEn'])
+        && request.resource.data.colegioId is string
+        && isMember(request.resource.data.colegioId)
+        && memberRole(request.resource.data.colegioId) == 'admin'
+        && colegioDoc(request.resource.data.colegioId).get('estado', 'activo') == 'activo'
+        && request.resource.data.estado == 'pendiente'
+        && request.resource.data.subidoPor == myEmail()
+        && request.resource.data.medio in ['nequi', 'daviplata', 'llave']
+        && request.resource.data.referencia is string && request.resource.data.referencia.size() <= 120
+        && request.resource.data.get('valor', 0) is number
+        && request.resource.data.get('colegioNombre', '') is string && request.resource.data.get('colegioNombre', '').size() <= 160
+        && request.resource.data.imagen is string && request.resource.data.imagen.size() > 0 && request.resource.data.imagen.size() <= 400000
+        && request.resource.data.imagen.matches('^data:image/(jpeg|png|webp);base64,.*')
+        && request.resource.data.creadoEn == request.time;
+      allow read: if isSuper()
+        || (signedIn() && isMember(resource.data.colegioId) && memberRole(resource.data.colegioId) == 'admin' && licLectura(resource.data.colegioId));
+      allow update, delete: if isSuper();
     }
     // Resto de la plataforma (datos legales de la empresa para el contrato): solo el superadmin.
     match /plataforma/{id} {

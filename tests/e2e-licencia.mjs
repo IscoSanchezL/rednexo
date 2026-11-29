@@ -11,7 +11,7 @@ await env.clearFirestore();
 const DIA = 86400000;
 await env.withSecurityRulesDisabled(async (c) => {
   const db = c.firestore();
-  for (const [cid, dias] of [["col-pv", 10], ["col-gr", -5], ["col-bl", -40]]) {
+  for (const [cid, dias] of [["col-pv", 10], ["col-gr", -2], ["col-bl", -40]]) {
     await setDoc(doc(db, `colegios/${cid}`), { nombre: "Colegio " + cid, licencia: { plan: "basico", vence: Timestamp.fromMillis(Date.now() + dias * DIA), graciaDias: 15, maxEstudiantes: 1 } });
     await setDoc(doc(db, `colegios/${cid}/settings/global`), { colegio: "Colegio " + cid });
     await setDoc(doc(db, `colegios/${cid}/miembros/adm@${cid}.co`), { email: `adm@${cid}.co`, role: "admin", status: "active" });
@@ -36,6 +36,9 @@ try {
   check(!/solo lectura/i.test(t), "por vencer: sigue pudiendo editar");
 
   p = await entrar("adm@col-gr.co"); await p.waitForSelector("text=periodo de gracia", { timeout: 15000 });
+  await p.waitForSelector("[data-testid=aviso-licencia]", { timeout: 8000 });
+  check(true, "solo lectura: sale la ventana de aviso con la licencia");
+  await p.click("[data-testid=aviso-licencia] button:has-text('Cerrar')");
   t = await texto(p);
   check(/periodo de gracia, solo lectura, \d+ días más/.test(t), "gracia: aviso rojo de solo lectura");
   await p.click("button:has-text('Encuestas')");

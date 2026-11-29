@@ -1,4 +1,4 @@
-// Licencias: vigente → gracia (solo lectura) → bloqueada. Calendario aplicado por las reglas del servidor.
+// Licencias: vigente → 1 día de gracia completo → 3 días de solo lectura → bloqueada. Calendario aplicado por las reglas del servidor.
 import { test, before, after, beforeEach } from "node:test";
 import { readFileSync } from "node:fs";
 import { initializeTestEnvironment, assertFails, assertSucceeds } from "@firebase/rules-unit-testing";
@@ -13,7 +13,7 @@ before(async () => { env = await initializeTestEnvironment({ projectId: "rednexo
 after(async () => { await env.cleanup(); });
 
 // Un colegio por escenario, con distinto vencimiento (relativo a hoy).
-const ESCENARIOS = { vigente: 100, gracia: -5, bloqueado: -40 };
+const ESCENARIOS = { vigente: 100, diagracia: -0.5, gracia: -2, bloqueado: -40 };
 beforeEach(async () => {
   await env.clearFirestore();
   await env.withSecurityRulesDisabled(async (c) => {
@@ -39,7 +39,12 @@ test("vigente: lee y escribe; la encuesta pública recibe respuestas", async () 
   await assertSucceeds(setDoc(doc(as("psi@vigente.co"), "colegios/vigente/students/9"), nuevoEst));
   await assertSucceeds(setDoc(doc(anon(), "colegios/vigente/responses/sv1_2"), sub()));
 });
-test("gracia: puede leer pero NO escribir; la encuesta pública deja de recibir", async () => {
+test("día de gracia (vencida hace menos de 1 día): todavía lee y escribe", async () => {
+  await assertSucceeds(getDoc(doc(as("psi@diagracia.co"), "colegios/diagracia/students/1")));
+  await assertSucceeds(setDoc(doc(as("psi@diagracia.co"), "colegios/diagracia/students/9"), nuevoEst));
+  await assertSucceeds(setDoc(doc(anon(), "colegios/diagracia/responses/sv1_2"), sub()));
+});
+test("solo lectura (de 1 a 4 días tras vencer): puede leer pero NO escribir; la encuesta pública deja de recibir", async () => {
   await assertSucceeds(getDoc(doc(as("psi@gracia.co"), "colegios/gracia/students/1")));
   await assertFails(setDoc(doc(as("psi@gracia.co"), "colegios/gracia/students/9"), nuevoEst));
   await assertFails(updateDoc(doc(as("admin@gracia.co"), "colegios/gracia/students/1"), { name: "X" }));
@@ -69,9 +74,11 @@ test("superadmin: entra siempre y renovar reabre al instante", async () => {
 test("sin licencia registrada: sin restricciones", async () => {
   await assertSucceeds(setDoc(doc(as("psi@antiguo.co"), "colegios/antiguo/students/9"), nuevoEst));
 });
-test("graciaDias personalizada: 0 días bloquea al vencer", async () => {
+test("el graciaDias guardado en el colegio se ignora: el calendario es fijo", async () => {
+  await env.withSecurityRulesDisabled(async (c) => { await updateDoc(doc(c.firestore(), "colegios/bloqueado"), { "licencia.graciaDias": 999 }); });
+  await assertFails(getDoc(doc(as("psi@bloqueado.co"), "colegios/bloqueado/students/1")));
   await env.withSecurityRulesDisabled(async (c) => { await updateDoc(doc(c.firestore(), "colegios/gracia"), { "licencia.graciaDias": 0 }); });
-  await assertFails(getDoc(doc(as("psi@gracia.co"), "colegios/gracia/students/1")));
+  await assertSucceeds(getDoc(doc(as("psi@gracia.co"), "colegios/gracia/students/1")));
 });
 test("plataforma/planes: cualquier sesión lee, solo el superadmin escribe", async () => {
   await assertSucceeds(setDoc(doc(as(ROOT), "plataforma/planes"), { basico: { maxEstudiantes: 350, precio: 1300000 } }));

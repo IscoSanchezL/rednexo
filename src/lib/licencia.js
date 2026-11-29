@@ -1,7 +1,9 @@
 // Licencias: lógica pura (sin Firebase ni React). Las reglas de Firestore aplican el MISMO calendario en el servidor;
 // esto solo sirve para mostrar avisos y para calcular renovaciones.
-//   Vigente → (aviso 30 días antes) → Gracia (solo lectura) → Bloqueada → (retención 90 días) → eliminación manual.
-export const DIAS_GRACIA = 15;
+//   Vigente → (aviso 30 días antes) → vence → 1 día de gracia con acceso completo → 3 días de solo lectura → Bloqueada → (retención 90 días) → eliminación manual.
+//   Las reglas usan estas mismas constantes (no el graciaDias guardado en cada colegio, para que cliente y servidor no diverjan).
+export const DIAS_GRACIA_ESCRITURA = 1; // días tras el vencimiento con acceso completo
+export const DIAS_GRACIA = 4;           // días tras el vencimiento con lectura (1 completo + 3 solo lectura)
 export const DIAS_AVISO = 30;
 export const DIAS_RETENCION = 90;
 const DIA = 86400000;
@@ -35,13 +37,52 @@ export function aMs(v) {
 export function estadoLicencia(lic, ahora = Date.now()) {
   const vence = aMs(lic?.vence);
   if (!lic || vence == null) return { fase: "sin_licencia", puedeLeer: true, puedeEscribir: true, diasRestantes: null };
-  const gracia = Number.isFinite(lic.graciaDias) ? lic.graciaDias : DIAS_GRACIA;
+  const finEscritura = vence + DIAS_GRACIA_ESCRITURA * DIA;
+  const finGracia = vence + DIAS_GRACIA * DIA;
   const diasRestantes = Math.ceil((vence - ahora) / DIA);
-  const finGracia = vence + gracia * DIA;
-  const base = { vence, finGracia, diasRestantes, plan: lic.plan || null, maxEstudiantes: lic.maxEstudiantes || 0 };
+  const base = { vence, finEscritura, finGracia, diasRestantes, plan: lic.plan || null, maxEstudiantes: lic.maxEstudiantes || 0 };
   if (ahora <= vence) return { ...base, fase: diasRestantes <= DIAS_AVISO ? "por_vencer" : "vigente", puedeLeer: true, puedeEscribir: true };
+  if (ahora <= finEscritura) return { ...base, fase: "dia_gracia", puedeLeer: true, puedeEscribir: true, diasGraciaRestantes: Math.ceil((finGracia - ahora) / DIA) };
   if (ahora <= finGracia) return { ...base, fase: "gracia", puedeLeer: true, puedeEscribir: false, diasGraciaRestantes: Math.ceil((finGracia - ahora) / DIA) };
   return { ...base, fase: "bloqueada", puedeLeer: false, puedeEscribir: false, diasDesdeBloqueo: Math.floor((ahora - finGracia) / DIA), eliminable: ahora > finGracia + DIAS_RETENCION * DIA };
+}
+
+// ── Ventanas de aviso (pago) ──
+export const ZONA_HORARIA = "America/Bogota";
+const HORAS_AVISO = 14; // las ventanas se reparten en ~14 horas de uso al día
+/** Día calendario (AAAA-MM-DD) en hora de Colombia. */
+export function diaColombia(ms) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: ZONA_HORARIA, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+}
+/**
+ * Cuántas veces al día debe salir la ventana de aviso de pago, según el estado de la licencia.
+ *   3 días antes: 3 · 2 días antes: 5 · último día (1 día antes, el del vencimiento) y gracia/lectura: 10 · otro caso: 0.
+ * Devuelve { veces, nivel } con nivel = info | urgente | critico.
+ */
+export function avisoLicencia(est) {
+  if (!est || est.fase === "sin_licencia" || est.fase === "vigente" || est.fase === "bloqueada") return { veces: 0, nivel: null };
+  if (est.fase === "dia_gracia" || est.fase === "gracia") return { veces: 10, nivel: "critico" };
+  const d = est.diasRestantes;
+  if (d > 3) return { veces: 0, nivel: null };
+  if (d === 3) return { veces: 3, nivel: "info" };
+  if (d === 2) return { veces: 5, nivel: "urgente" };
+  return { veces: 10, nivel: "critico" }; // 1 día o menos (incluye el día del vencimiento)
+}
+/**
+ * ¿Toca mostrar la ventana ahora? `registro` = { dia, veces, ultima } guardado de la última vez (o undefined).
+ * Respeta el tope diario y un espaciado mínimo (HORAS_AVISO / veces) entre ventanas; el primer aviso del día sale al entrar.
+ */
+export function debeMostrarAviso(registro, veces, ahora = Date.now()) {
+  if (!veces) return false;
+  const hoy = diaColombia(ahora);
+  if (!registro || registro.dia !== hoy) return true;
+  if ((registro.veces || 0) >= veces) return false;
+  return ahora - (registro.ultima || 0) >= (HORAS_AVISO * 3600000) / veces;
+}
+/** Nuevo registro tras mostrar la ventana. */
+export function registrarAviso(registro, ahora = Date.now()) {
+  const hoy = diaColombia(ahora);
+  return { dia: hoy, veces: registro && registro.dia === hoy ? (registro.veces || 0) + 1 : 1, ultima: ahora };
 }
 
 /** Suma `meses` a una fecha (ms) conservando el día cuando es posible. */
@@ -81,9 +122,10 @@ export function excedeTope(lic, nEstudiantes) {
 /** Texto corto para mostrar al usuario. */
 export function mensajeLicencia(est) {
   const f = (ms) => new Date(ms).toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" });
-  if (est.fase === "por_vencer") return `Tu licencia vence el ${f(est.vence)} (${est.diasRestantes <= 0 ? "hoy" : `en ${est.diasRestantes} día${est.diasRestantes === 1 ? "" : "s"}`}). Comunícate con Iskonex para renovarla.`;
+  if (est.fase === "por_vencer") return `Tu licencia vence el ${f(est.vence)} (${est.diasRestantes <= 0 ? "hoy" : `en ${est.diasRestantes} día${est.diasRestantes === 1 ? "" : "s"}`}). Renuévala subiendo tu comprobante de pago.`;
+  if (est.fase === "dia_gracia") return `Tu licencia venció el ${f(est.vence)}. Hoy es el último día con acceso completo; luego quedará en solo lectura. Sube tu comprobante de pago para renovarla.`;
   if (est.fase === "gracia") return `Tu licencia venció el ${f(est.vence)}. Estás en periodo de gracia, solo lectura, ${est.diasGraciaRestantes} día${est.diasGraciaRestantes === 1 ? "" : "s"} más. Renueva para seguir creando y aplicando encuestas.`;
-  if (est.fase === "bloqueada") return `La licencia de este colegio venció el ${f(est.vence)} y el acceso está bloqueado. Tus datos se conservan; comunícate con Iskonex para renovarla.`;
+  if (est.fase === "bloqueada") return `La licencia de este colegio venció el ${f(est.vence)} y el acceso está bloqueado. Tus datos se conservan; sube tu comprobante de pago para renovarla.`;
   return "";
 }
 
@@ -128,7 +170,7 @@ export function aplicarPlanes(ajustes) {
 
 /** Colegios que conviene avisar: por vencer, en gracia o bloqueados, del más urgente al menos. */
 export function porAvisar(colegios, ahora = Date.now()) {
-  const orden = { bloqueada: 0, gracia: 1, por_vencer: 2 };
+  const orden = { bloqueada: 0, gracia: 1, dia_gracia: 1, por_vencer: 2 };
   return colegios
     .map((c) => ({ c, est: estadoLicencia(c.licencia, ahora) }))
     .filter((x) => x.est.fase in orden)
@@ -138,10 +180,10 @@ export function porAvisar(colegios, ahora = Date.now()) {
 /** Correo listo para enviar al administrador del colegio. */
 export function recordatorio(nombreColegio, est) {
   const f = (ms) => new Date(ms).toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" });
-  const asunto = est.fase === "bloqueada" ? `RedNexo: la licencia de ${nombreColegio} venció` : est.fase === "gracia" ? `RedNexo: ${nombreColegio} está en periodo de gracia` : `RedNexo: la licencia de ${nombreColegio} vence pronto`;
+  const asunto = est.fase === "bloqueada" ? `RedNexo: la licencia de ${nombreColegio} venció` : est.fase === "gracia" || est.fase === "dia_gracia" ? `RedNexo: ${nombreColegio} está en periodo de gracia` : `RedNexo: la licencia de ${nombreColegio} vence pronto`;
   const estado = est.fase === "por_vencer" ? `vence el ${f(est.vence)}`
-    : est.fase === "gracia" ? `venció el ${f(est.vence)}. Hasta el ${f(est.finGracia)} el acceso es de solo lectura (no se pueden crear encuestas ni recibir respuestas)`
+    : est.fase === "gracia" || est.fase === "dia_gracia" ? `venció el ${f(est.vence)}. Hasta el ${f(est.finGracia)} el acceso es de solo lectura (no se pueden crear encuestas ni recibir respuestas)`
     : `venció el ${f(est.vence)} y el acceso está bloqueado. Sus datos se conservan y se reactivan al renovar`;
-  const cuerpo = `Hola,\n\nLa licencia de RedNexo de ${nombreColegio} ${estado}.\n\nPara renovarla, responda este correo y le enviamos los datos de pago. Al confirmar el pago, la licencia se renueva de inmediato.\n\nGracias,\nIskonex`.replace(/\\n/g, "\n");
+  const cuerpo = `Hola,\n\nLa licencia de RedNexo de ${nombreColegio} ${estado}.\n\nPara renovarla, ingrese a RedNexo: allí encontrará los datos de pago y podrá adjuntar el comprobante (o responda este correo). Al confirmar el pago, la licencia se renueva de inmediato.\n\nGracias,\nIskonex`.replace(/\\n/g, "\n");
   return { asunto, cuerpo };
 }

@@ -21,7 +21,8 @@ import { buildStudentReport, renderStudentReportHTML, informeEstudianteNombre } 
 import { validarNombreGrupo, renombrarEnEncuesta, resumenEliminar, textoEliminar } from "./lib/grupos";
 import { plantillaCSV, PLANTILLA_NOMBRE, parsearImportacion, planImportacion } from "./lib/importar";
 import { plantillaEncuestaCSV, PLANTILLA_ENCUESTA_NOMBRE, buildTemplateSurvey, countTipos, exportSurveyJSON, surveyToCSV, surveyFileName, parseSurveyImport } from "./lib/surveys";
-import { aMs, estadoLicencia, mensajeLicencia, renovar, licenciaNueva, excedeTope, PLANES, etiquetaPlan, aplicarPlan, validarPlanes, aplicarPlanes, porAvisar, recordatorio } from "./lib/licencia";
+import { aMs, estadoLicencia, mensajeLicencia, renovar, licenciaNueva, excedeTope, PLANES, etiquetaPlan, aplicarPlan, validarPlanes, aplicarPlanes, porAvisar, recordatorio, avisoLicencia, debeMostrarAviso, registrarAviso, DIAS_GRACIA } from "./lib/licencia";
+import { MEDIOS_COMPROBANTE, TIPOS_IMAGEN, MAX_IMAGEN, validarComprobante, tamanoReducido, aprobacion, ESTADO_COMPROBANTE, filasPago } from "./lib/comprobantes";
 import { CAMPOS_EMPRESA, CAMPOS_COLEGIO, faltantes, precioConDescuento, numeroContrato, generarContratoHTML, CONTRATO_VERSION } from "./lib/contrato";
 import { MEDIOS_PAGO, validarPago, resumenPagos, carteraGeneral, entradaHistorial } from "./lib/gestion";
 import { COLEGIO_GESTION, COLEGIO_SUBCOLLECTIONS, buildExport, exportFileName, confirmaEliminar, etiquetaEstado } from "./lib/export";
@@ -2785,7 +2786,250 @@ function ReportsPanel({ students, conns, responses = [], surveys = [], surveyFil
 
 // ════════ SETTINGS PANEL ════════
 
-function LicenciaCard({ licencia, nEstudiantes }) {
+// ════════ PAGO DE LA LICENCIA (comprobantes) ════════
+
+/** Reduce una imagen (foto o captura) a un JPEG pequeño en base64 para guardarla en Firestore. */
+async function reducirImagen(file) {
+  if (!file || !TIPOS_IMAGEN.includes(file.type)) throw new Error("Usa una imagen JPG, PNG o WEBP (toma una captura del comprobante).");
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("No se pudo leer la imagen.")); i.src = url; });
+    let lado = 1280;
+    for (let intento = 0; intento < 6; intento++) {
+      const { ancho, alto } = tamanoReducido(img.naturalWidth, img.naturalHeight, lado);
+      const cv = document.createElement("canvas"); cv.width = ancho; cv.height = alto;
+      const g = cv.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, ancho, alto); g.drawImage(img, 0, 0, ancho, alto);
+      for (const q of [0.8, 0.65, 0.5, 0.4]) { const d = cv.toDataURL("image/jpeg", q); if (d.length <= MAX_IMAGEN) return d; }
+      lado = Math.round(lado * 0.75);
+    }
+    throw new Error("La imagen es muy pesada. Intenta con otra captura.");
+  } finally { URL.revokeObjectURL(url); }
+}
+
+/** Datos de pago de Iskonex (plataforma/pago), los edita el superadmin. */
+function useDatosPago() {
+  const [datos, setDatos] = useState(undefined);
+  useEffect(() => { getDoc(doc(db, "plataforma", "pago")).then((d) => setDatos(d.exists() ? d.data() : null)).catch(() => setDatos(null)); }, []);
+  return datos;
+}
+
+function DatosDePago() {
+  const datos = useDatosPago();
+  const filas = filasPago(datos);
+  if (datos === undefined) return <div style={{ fontSize: 12, color: C.t2 }}>Cargando datos de pago…</div>;
+  if (!filas.length) return <div style={{ fontSize: 12, color: C.t2 }}>Pide los datos de pago por Soporte.</div>;
+  return (
+    <div data-testid="datos-pago" style={{ display: "grid", gap: 6 }}>
+      {filas.map(([k, v]) => (
+        <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 10, background: C.bgSub, border: `1px solid ${C.border}`, borderRadius: 8, padding: "7px 10px", fontSize: 13 }}>
+          <span style={{ color: C.t2 }}>{k}</span><b style={{ userSelect: "all" }}>{v}</b>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ComprobantesDelColegio({ colegioId }) {
+  const [lista, setLista] = useState([]);
+  useEffect(() => onSnapshot(query(collection(db, "comprobantes"), where("colegioId", "==", colegioId)), (s) => setLista(s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (aMs(b.creadoEn) || 0) - (aMs(a.creadoEn) || 0))), () => setLista([])), [colegioId]);
+  if (!lista.length) return null;
+  return (
+    <div style={{ marginTop: 10, fontSize: 12 }}>
+      <div style={{ fontSize: 11, color: C.t3, textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 4 }}>Tus comprobantes</div>
+      {lista.slice(0, 5).map((c) => (
+        <div key={c.id} style={{ display: "flex", gap: 8, justifyContent: "space-between", padding: "4px 0", borderTop: `1px solid ${C.border}` }}>
+          <span>{fechaCorta(aMs(c.creadoEn))} · {MEDIOS_COMPROBANTE[c.medio] || c.medio}{c.referencia ? ` · ${c.referencia}` : ""}</span>
+          <b style={{ color: c.estado === "aprobado" ? C.ok : c.estado === "rechazado" ? C.err : C.amber }}>{ESTADO_COMPROBANTE[c.estado] || c.estado}{c.estado === "rechazado" && c.nota ? ` — ${c.nota}` : ""}</b>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function FormComprobante({ colegioId, colegioNombre, email, onEnviado }) {
+  const [f, setF] = useState({ medio: "nequi", referencia: "", valor: "", imagen: "" });
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [nombreArchivo, setNombreArchivo] = useState("");
+  const elegir = async (e) => {
+    const file = e.target.files?.[0]; if (!file) return;
+    setMsg(""); setBusy(true);
+    try { setF((x) => ({ ...x, imagen: "" })); const d = await reducirImagen(file); setF((x) => ({ ...x, imagen: d })); setNombreArchivo(file.name); }
+    catch (err) { setMsg("✕ " + err.message); setNombreArchivo(""); }
+    setBusy(false);
+  };
+  const enviar = async () => {
+    const v = validarComprobante(f);
+    if (!v.ok) { setMsg("✕ " + v.errores[0]); return; }
+    setBusy(true); setMsg("");
+    try {
+      const dato = { colegioId, colegioNombre: String(colegioNombre || "").slice(0, 160), medio: v.datos.medio, referencia: v.datos.referencia, imagen: v.datos.imagen, estado: "pendiente", subidoPor: String(email).toLowerCase(), creadoEn: serverTimestamp() };
+      if (v.datos.valor != null) dato.valor = v.datos.valor;
+      await addDoc(collection(db, "comprobantes"), dato);
+      setF({ medio: f.medio, referencia: "", valor: "", imagen: "" }); setNombreArchivo("");
+      setMsg("✓ Comprobante enviado. Lo revisaremos y habilitaremos tu licencia.");
+      onEnviado && onEnviado();
+    } catch (err) { setMsg("✕ No se pudo enviar: " + (err.code === "permission-denied" ? "no tienes permiso (solo el administrador del colegio puede subirlo)." : err.message)); }
+    setBusy(false);
+  };
+  return (
+    <div data-testid="form-comprobante" style={{ marginTop: 12, display: "grid", gap: 8 }}>
+      <Sel label="¿Cómo pagaste?" value={f.medio} onChange={(v) => setF({ ...f, medio: v })} options={Object.entries(MEDIOS_COMPROBANTE).map(([v, l]) => ({ v, l }))} />
+      <Inp label="Referencia o número de aprobación (opcional)" value={f.referencia} onChange={(v) => setF({ ...f, referencia: v })} />
+      <Inp label="Valor pagado en pesos (opcional)" value={f.valor} onChange={(v) => setF({ ...f, valor: v })} />
+      <div>
+        <label style={{ fontSize: 11, fontWeight: 600, color: C.t2, display: "block", marginBottom: 4 }}>Comprobante (foto o captura) *</label>
+        <input data-testid="archivo-comprobante" type="file" accept="image/jpeg,image/png,image/webp" onChange={elegir} style={{ fontSize: 12, color: C.t2, maxWidth: "100%" }} />
+        {nombreArchivo && <div style={{ fontSize: 11, color: C.ok, marginTop: 4 }}>Imagen lista: {nombreArchivo}</div>}
+      </div>
+      <div style={{ fontSize: 10, color: C.t3 }}>No incluyas datos de estudiantes. Solo el comprobante del pago.</div>
+      <div><Btn v="pri" sm disabled={busy} onClick={enviar}><Ico n="subir" />{busy ? "Enviando…" : "Enviar comprobante"}</Btn></div>
+      {msg && <div role="status" style={{ fontSize: 12, color: msg.startsWith("✓") ? C.ok : C.err }}>{msg}</div>}
+    </div>
+  );
+}
+
+/** Texto de cómo pagar + (solo administrador) formulario para subir el comprobante. */
+function PanelPago({ colegioId, colegioNombre, email, esAdmin, abierto = false }) {
+  const [ver, setVer] = useState(abierto);
+  return (
+    <div>
+      <div style={{ fontSize: 12, color: C.t2, marginBottom: 8 }}>Paga por cualquiera de estas opciones y sube el comprobante. Cuando lo verifiquemos, tu licencia se renueva.</div>
+      <DatosDePago />
+      {esAdmin ? (
+        <>
+          {!ver && <div style={{ marginTop: 10 }}><Btn v="pri" sm onClick={() => setVer(true)}><Ico n="subir" />Adjuntar comprobante de pago</Btn></div>}
+          {ver && <FormComprobante colegioId={colegioId} colegioNombre={colegioNombre} email={email} />}
+          <ComprobantesDelColegio colegioId={colegioId} />
+        </>
+      ) : <div style={{ fontSize: 12, color: C.t2, marginTop: 10 }}>Pide al administrador del colegio que suba el comprobante de pago.</div>}
+    </div>
+  );
+}
+
+/** Ventana de aviso de vencimiento: 3, 5 o 10 veces al día según qué tan cerca esté el vencimiento. */
+function AvisoLicencia({ est, colegioId, colegioNombre, email, esAdmin }) {
+  const [abierto, setAbierto] = useState(false);
+  const estRef = useRef(est); estRef.current = est;
+  const clave = `rn-aviso-${colegioId}-${String(email).toLowerCase()}`;
+  useEffect(() => {
+    const revisar = () => {
+      const { veces } = avisoLicencia(estRef.current);
+      if (!veces) return;
+      let reg; try { reg = JSON.parse(localStorage.getItem(clave) || "null"); } catch (e) { reg = null; }
+      if (!debeMostrarAviso(reg || undefined, veces)) return;
+      try { localStorage.setItem(clave, JSON.stringify(registrarAviso(reg || undefined))); } catch (e) {}
+      setAbierto(true);
+    };
+    revisar();
+    const t = setInterval(revisar, 60000);
+    return () => clearInterval(t);
+  }, [clave, est.fase, est.diasRestantes]);  // la licencia llega después de montar: se vuelve a evaluar cuando cambia
+  if (!abierto) return null;
+  const nivel = avisoLicencia(est).nivel;
+  const color = nivel === "info" ? C.amber : C.err;
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Aviso de licencia" data-testid="aviso-licencia" style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,.55)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div style={{ background: C.card, border: `1px solid ${color}`, borderRadius: 14, padding: 20, width: "100%", maxWidth: 460, maxHeight: "92vh", overflowY: "auto", color: C.text }}>
+        <div style={{ fontSize: 15, fontWeight: 800, color, marginBottom: 6 }}><Ico n="llave" />Licencia de RedNexo</div>
+        <div style={{ fontSize: 13, lineHeight: 1.55, marginBottom: 12 }}>{mensajeLicencia(est)}</div>
+        <PanelPago colegioId={colegioId} colegioNombre={colegioNombre} email={email} esAdmin={esAdmin} />
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
+          <BtnSoporte />
+          <Btn sm v="sec" onClick={() => setAbierto(false)}>Cerrar</Btn>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Superadmin: datos de pago que ve el colegio (plataforma/pago). */
+function PagoForm() {
+  const [v, setV] = useState({ nequi: "", daviplata: "", llave: "" });
+  const [msg, setMsg] = useState("");
+  useEffect(() => { getDoc(doc(db, "plataforma", "pago")).then((d) => d.exists() && setV((cur) => ({ ...d.data(), ...Object.fromEntries(Object.entries(cur).filter(([, x]) => x)) }))).catch(() => {}); }, []);
+  const guardar = async () => {
+    try { await setDoc(doc(db, "plataforma", "pago"), { nequi: v.nequi.trim(), daviplata: v.daviplata.trim(), llave: v.llave.trim() }); setMsg("✓ Datos de pago guardados."); }
+    catch (e) { setMsg("✕ No se pudo guardar: " + e.message); }
+  };
+  return (
+    <div style={{ padding: "0 12px 12px", borderTop: `1px solid ${C.border}` }}>
+      <div style={{ fontSize: 11, color: C.t2, margin: "10px 0" }}>Los ven los administradores de los colegios al pagar. Déjalos vacíos los medios que no uses.</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: 8 }}>
+        <Inp label="Nequi (número)" value={v.nequi} onChange={(x) => setV({ ...v, nequi: x })} />
+        <Inp label="Daviplata (número)" value={v.daviplata} onChange={(x) => setV({ ...v, daviplata: x })} />
+        <Inp label="Llave (transferencia)" value={v.llave} onChange={(x) => setV({ ...v, llave: x })} />
+      </div>
+      <div style={{ marginTop: 10 }}><Btn v="pri" sm onClick={guardar}><Ico n="guardar" />Guardar datos de pago</Btn></div>
+      {msg && <div style={{ fontSize: 12, marginTop: 6 }}>{msg}</div>}
+    </div>
+  );
+}
+
+/** Superadmin: comprobantes pendientes. Aprobar registra el pago, renueva la licencia y deja historial y auditoría. */
+function ComprobantesPanel({ pendientesLista, colegios, session, onRefrescar }) {
+  const [msg, setMsg] = useState("");
+  const [ver, setVer] = useState(null);
+  const [form, setForm] = useState({});
+  const [busy, setBusy] = useState(false);
+  const campo = (c, k, def) => form[c.id]?.[k] ?? def;
+  const set = (c, k, v) => setForm((f) => ({ ...f, [c.id]: { ...f[c.id], [k]: v } }));
+  const aprobar = async (c) => {
+    const colegio = colegios.find((x) => x.id === c.colegioId);
+    if (!colegio) { setMsg("✕ No se encontró el colegio."); return; }
+    const meses = Number(campo(c, "meses", 12));
+    const a = aprobacion({ comprobante: c, colegio, meses, valor: campo(c, "valor", c.valor ?? "") });
+    if (!a.ok) { setMsg("✕ " + a.errores[0]); return; }
+    if (!window.confirm(`¿Aprobar el pago de ${copTxt(a.valor)} y renovar «${colegio.nombre || colegio.id}» hasta el ${fechaCorta(a.vence)}?`)) return;
+    setBusy(true); setMsg("");
+    try {
+      await updateDoc(doc(db, "colegios", colegio.id), { licencia: { ...a.licencia, vence: Timestamp.fromMillis(a.vence) } });
+      await addDoc(collection(db, "colegios", colegio.id, "historial"), { ...entradaHistorial({ accion: "renovar_licencia", licencia: a.licencia, por: session.email }), creadoEn: serverTimestamp() });
+      await addDoc(collection(db, "colegios", colegio.id, "pagos"), { valor: a.valor, fecha: Timestamp.now(), medio: c.medio, referencia: c.referencia || "", factura: "", contratoId: null, nota: "Comprobante subido por el colegio", registradoPor: session.email, creadoEn: serverTimestamp() });
+      await updateDoc(doc(db, "comprobantes", c.id), { estado: "aprobado", valor: a.valor, revisadoPor: session.email, revisadoEn: serverTimestamp() });
+      await logAudit("aprobar_comprobante", colegio.id, session.email, { valor: a.valor });
+      setMsg(`✓ Aprobado: «${colegio.nombre || colegio.id}» renovado hasta el ${fechaCorta(a.vence)}.`);
+      onRefrescar && (await onRefrescar());
+    } catch (e) { setMsg("✕ No se pudo aprobar: " + e.message); }
+    setBusy(false);
+  };
+  const rechazar = async (c) => {
+    const nota = window.prompt("Motivo del rechazo (lo verá el colegio):", "No pudimos verificar el pago");
+    if (nota == null) return;
+    setBusy(true); setMsg("");
+    try {
+      await updateDoc(doc(db, "comprobantes", c.id), { estado: "rechazado", nota: String(nota).trim().slice(0, 200) || "No pudimos verificar el pago", revisadoPor: session.email, revisadoEn: serverTimestamp() });
+      await logAudit("rechazar_comprobante", c.colegioId, session.email);
+      setMsg("Comprobante rechazado.");
+    } catch (e) { setMsg("✕ No se pudo rechazar: " + e.message); }
+    setBusy(false);
+  };
+  return (
+    <div data-testid="panel-comprobantes" style={{ padding: "0 12px 12px", borderTop: `1px solid ${C.border}` }}>
+      {msg && <div role="status" style={{ fontSize: 12, margin: "8px 0", color: msg.startsWith("✕") ? C.err : C.text }}>{msg}</div>}
+      {pendientesLista.length === 0 && <div style={{ fontSize: 12, color: C.t2, marginTop: 10 }}>No hay comprobantes pendientes. <Ico n="ok" /></div>}
+      {pendientesLista.map((c) => (
+        <div key={c.id} data-testid="comprobante" style={{ padding: "10px 0", borderTop: `1px solid ${C.border}`, fontSize: 12 }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <div style={{ flex: 1, minWidth: 200 }}><b>{c.colegioNombre || c.colegioId}</b><div style={{ color: C.t3, fontSize: 11 }}>{MEDIOS_COMPROBANTE[c.medio] || c.medio}{c.referencia ? ` · ref. ${c.referencia}` : ""} · {fechaCorta(aMs(c.creadoEn))} · {c.subidoPor}{c.valor ? ` · declara ${copTxt(c.valor)}` : ""}</div></div>
+            <Btn sm v="ghost" onClick={() => setVer(ver === c.id ? null : c.id)}><Ico n="ver" />{ver === c.id ? "Ocultar" : "Ver imagen"}</Btn>
+          </div>
+          {ver === c.id && <img alt="Comprobante de pago" src={c.imagen} style={{ maxWidth: "100%", maxHeight: 420, marginTop: 8, borderRadius: 8, border: `1px solid ${C.border}` }} />}
+          <div style={{ display: "flex", gap: 8, alignItems: "end", flexWrap: "wrap", marginTop: 8 }}>
+            <Inp label="Valor recibido (COP)" value={campo(c, "valor", c.valor ? String(c.valor) : "")} onChange={(v) => set(c, "valor", v)} style={{ width: 170 }} />
+            <Inp label="Meses a renovar" value={String(campo(c, "meses", 12))} onChange={(v) => set(c, "meses", v)} style={{ width: 120 }} />
+            <Btn sm v="ok" disabled={busy} onClick={() => aprobar(c)}><Ico n="ok" />Aprobar y renovar</Btn>
+            <Btn sm v="ghost" disabled={busy} onClick={() => rechazar(c)}><Ico n="cerrar" />Rechazar</Btn>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+
+function LicenciaCard({ licencia, nEstudiantes, colegioId, colegioNombre, email }) {
+  const [pagando, setPagando] = useState(false);
   const est = estadoLicencia(licencia);
   if (est.fase === "sin_licencia") return null;
   const plan = PLANES[licencia.plan];
@@ -2798,7 +3042,9 @@ function LicenciaCard({ licencia, nEstudiantes }) {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))", gap: 10 }}>
         {filas.map(([k, v]) => <div key={k}><div style={{ fontSize: 10, color: C.t3, textTransform: "uppercase", letterSpacing: ".05em" }}>{k}</div><div style={{ fontSize: 13, fontWeight: 600 }}>{v}</div></div>)}
       </div>
-      <div style={{ fontSize: 11, color: C.t3, marginTop: 8 }}>Para cambiar de plan o renovar, comunícate con Iskonex.</div>
+      <div style={{ fontSize: 11, color: C.t3, marginTop: 8 }}>Para cambiar de plan, comunícate con Iskonex. Para renovar, paga y sube tu comprobante.</div>
+      <div style={{ marginTop: 8 }}><Btn sm v={pagando ? "ghost" : "pri"} onClick={() => setPagando(!pagando)}><Ico n="dinero" />{pagando ? "Ocultar" : "Pagar / subir comprobante"}</Btn></div>
+      {pagando && <div style={{ marginTop: 10 }}><PanelPago colegioId={colegioId} colegioNombre={colegioNombre} email={email} esAdmin abierto /></div>}
     </Card>
   );
 }
@@ -2811,7 +3057,7 @@ function periodosEscolares(actual) {
   return op;
 }
 
-function SettingsPanel({ licencia, nEstudiantes }) {
+function SettingsPanel({ licencia, nEstudiantes, colegioId, colegioNombre, email }) {
   const [cfg, setCfg] = useState({ colegio: "", ciudad: "", periodo: "", dominio: "all", registro: "no", notifEncuesta: "yes", notifResultados: "psy", logo: "", idioma: "es" });
   const [saved, setSaved] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -2847,7 +3093,7 @@ function SettingsPanel({ licencia, nEstudiantes }) {
           <Btn v="pri" onClick={save} disabled={!dirty}><Ico n="guardar" />Guardar cambios</Btn>
         </div>
       </div>
-      <LicenciaCard licencia={licencia} nEstudiantes={nEstudiantes} />
+      <LicenciaCard licencia={licencia} nEstudiantes={nEstudiantes} colegioId={colegioId} colegioNombre={colegioNombre} email={email} />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,300px),1fr))", gap: 14 }}>
         <Card glow={C.rx}>
           <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 14, color: C.rx }}><Ico n="colegio" />Institución</div>
@@ -3317,6 +3563,16 @@ function imprimirHTML(html) {
   w.document.write(html); w.document.close(); w.focus();
   setTimeout(() => { try { w.print(); } catch (e) {} }, 400);
 }
+// Logo de Iskonex para el contrato: se incrusta como imagen (así sale también al guardar como PDF o imprimir).
+let LOGO_CONTRATO = "";
+async function cargarLogoContrato() {
+  if (LOGO_CONTRATO) return LOGO_CONTRATO;
+  try {
+    const blob = await (await fetch("/rednexo-logo-claro.png")).blob();
+    LOGO_CONTRATO = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = rej; r.readAsDataURL(blob); });
+  } catch (e) { LOGO_CONTRATO = ""; }
+  return LOGO_CONTRATO;
+}
 const fechaCorta = (ms) => ms ? new Date(ms).toLocaleDateString("es-CO", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "—";
 const copTxt = (n) => "$" + Number(n || 0).toLocaleString("es-CO");
 const hoyISO = () => new Date().toISOString().slice(0, 10);
@@ -3382,6 +3638,7 @@ function CarteraPanel({ colegios }) {
 
 // Gestión comercial de UN colegio (solo superadmin): datos legales, contratos, pagos e historial.
 function GestionColegio({ colegio, session, onCerrar, onCambio }) {
+  useEffect(() => { cargarLogoContrato(); }, []);  // el logo queda listo para «Reimprimir» (sin esperar y sin que bloqueen la ventana)
   const [tab, setTab] = useState("contratos");
   const [legal, setLegal] = useState({});
   const [empresa, setEmpresa] = useState({});
@@ -3418,7 +3675,7 @@ function GestionColegio({ colegio, session, onCerrar, onCambio }) {
       setEmpresa(empresaAct);
       const numero = numeroContrato(new Date(ms).getUTCFullYear(), contratos.map((c) => c.numero));
       const base = { numero, plan: fc.plan, precio: precioLista, descuentoPct: Number(fc.descuento) || 0, inicio: ms, meses: 12 };
-      const r = generarContratoHTML({ empresa: empresaAct, colegio: legal, contrato: base });
+      const r = generarContratoHTML({ empresa: empresaAct, colegio: legal, contrato: base, logo: await cargarLogoContrato() });
       const ref = await addDoc(collection(db, "colegios", colegio.id, "contratos"), {
         numero, version: CONTRATO_VERSION, plan: fc.plan, maxEstudiantes: PLANES[fc.plan]?.maxEstudiantes || 0, precioLista, descuentoPct: base.descuentoPct, precioFinal: r.precioFinal,
         inicio: Timestamp.fromMillis(ms), fin: Timestamp.fromMillis(r.fin), meses: 12, estado: "emitido", datosColegio: legal, datosEmpresa: empresaAct, creadoPor: session.email, creadoEn: serverTimestamp(),
@@ -3427,7 +3684,7 @@ function GestionColegio({ colegio, session, onCerrar, onCambio }) {
       imprimirHTML(r.html); ok(`Contrato ${numero} generado.`); await cargar(); return ref;
     } catch (e) { mal(e); }
   };
-  const reimprimir = (c) => imprimirHTML(generarContratoHTML({ empresa: c.datosEmpresa || {}, colegio: c.datosColegio || {}, contrato: { numero: c.numero, plan: c.plan, precio: c.precioLista, descuentoPct: c.descuentoPct, inicio: aMs(c.inicio), meses: c.meses } }).html);
+  const reimprimir = (c) => imprimirHTML(generarContratoHTML({ empresa: c.datosEmpresa || {}, colegio: c.datosColegio || {}, contrato: { numero: c.numero, plan: c.plan, precio: c.precioLista, descuentoPct: c.descuentoPct, inicio: aMs(c.inicio), meses: c.meses }, logo: LOGO_CONTRATO }).html);
   const pagadoDe = (c) => resumenPagos(pagos.filter((p) => p.contratoId === c.id)).total;
   const firmar = async (c) => {
     const falta = [...faltantes(CAMPOS_EMPRESA, c.datosEmpresa || {}).map((x) => "Iskonex: " + x), ...faltantes(CAMPOS_COLEGIO, c.datosColegio || {}).map((x) => "Colegio: " + x)];
@@ -3435,11 +3692,19 @@ function GestionColegio({ colegio, session, onCerrar, onCambio }) {
     if (!window.confirm(`¿Confirmas que el contrato ${c.numero} ya fue firmado por ambas partes?`)) return;
     try { await updateDoc(cdocRef("contratos", c.id), { estado: "firmado", firmadoEn: serverTimestamp(), firmadoPor: session.email }); await logAudit("firmar_contrato", colegio.id, session.email, { numero: c.numero }); ok("Contrato marcado como firmado."); await cargar(); } catch (e) { mal(e); }
   };
+  // Solo se borran contratos «Emitido» (borradores o de prueba). Uno firmado o activo es un registro legal y no se borra desde aquí.
+  const borrar = async (c) => {
+    if (c.estado !== "emitido") { mal("Solo se pueden borrar contratos en estado «Emitido»."); return; }
+    const pagado = pagadoDe(c);
+    const aviso = `¿Borrar el contrato ${c.numero}? No se puede deshacer.` + (pagado > 0 ? `\n\nOjo: tiene ${copTxt(pagado)} en pagos registrados; los pagos no se borran, solo dejan de estar ligados a este contrato.` : "");
+    if (!window.confirm(aviso)) return;
+    try { await deleteDoc(cdocRef("contratos", c.id)); await logAudit("eliminar_contrato", colegio.id, session.email, { numero: c.numero }); ok(`Contrato ${c.numero} borrado.`); await cargar(); } catch (e) { mal(e); }
+  };
   const activar = async (c) => {
     const pagado = pagadoDe(c);
     if (pagado < c.precioFinal && !window.confirm(`El pago registrado para este contrato (${copTxt(pagado)}) es menor al valor (${copTxt(c.precioFinal)}). ¿Activar la licencia de todos modos?`)) return;
     try {
-      const lic = { plan: c.plan, vence: aMs(c.fin), graciaDias: colegio.licencia?.graciaDias ?? 15, maxEstudiantes: c.maxEstudiantes, precio: c.precioFinal };
+      const lic = { plan: c.plan, vence: aMs(c.fin), graciaDias: DIAS_GRACIA, maxEstudiantes: c.maxEstudiantes, precio: c.precioFinal };
       await updateDoc(doc(db, "colegios", colegio.id), { licencia: { ...lic, vence: Timestamp.fromMillis(lic.vence) } });
       await addDoc(collection(db, "colegios", colegio.id, "historial"), { ...entradaHistorial({ accion: "contrato", licencia: lic, por: session.email, contratoId: c.id, descuentoPct: c.descuentoPct }), creadoEn: serverTimestamp() });
       await updateDoc(cdocRef("contratos", c.id), { estado: "activo", activadoEn: serverTimestamp() });
@@ -3492,6 +3757,7 @@ function GestionColegio({ colegio, session, onCerrar, onCambio }) {
               <Badge color={c.estado === "activo" ? C.ok : c.estado === "firmado" ? C.teal : C.amber}>{estadoTxt[c.estado] || c.estado}</Badge>
               <Btn sm v="ghost" onClick={() => reimprimir(c)}><Ico n="imprimir" />Imprimir</Btn>
               {c.estado === "emitido" && <Btn sm v="teal" onClick={() => firmar(c)}><Ico n="pluma" />Marcar firmado</Btn>}
+              {c.estado === "emitido" && <Btn sm v="ghost" onClick={() => borrar(c)} title="Borrar este contrato (solo borradores o de prueba)" style={{ color: C.err }}><Ico n="papelera" />Borrar</Btn>}
               {c.estado === "firmado" && <Btn sm v="ok" onClick={() => activar(c)}><Ico n="llave" />Activar licencia</Btn>}
             </div>))}
         </div>
@@ -3521,26 +3787,32 @@ function GestionColegio({ colegio, session, onCerrar, onCambio }) {
 }
 
 // Panel del superadmin: vencimientos por avisar y precios de los planes.
-function PanelSuper({ colegios, onGuardarPlanes, onRecordar, busy }) {
+function PanelSuper({ colegios, session, onRefrescar, onGuardarPlanes, onRecordar, busy }) {
   const [abierto, setAbierto] = useState(null);
+  const [pendientesLista, setPendientesLista] = useState([]);
+  useEffect(() => onSnapshot(query(collection(db, "comprobantes"), where("estado", "==", "pendiente")), (s) => setPendientesLista(s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (aMs(a.creadoEn) || 0) - (aMs(b.creadoEn) || 0))), () => setPendientesLista([])), []);
   const [form, setForm] = useState({});
   const avisar = porAvisar(colegios);
   const abrirPlanes = () => { setForm(Object.fromEntries(Object.keys(PLANES).map((k) => [k, { maxEstudiantes: String(PLANES[k].maxEstudiantes), precio: String(PLANES[k].precio) }]))); setAbierto(abierto === "planes" ? null : "planes"); };
   const v = validarPlanes(form);
   const f = (ms) => new Date(ms).toLocaleDateString("es-CO", { day: "numeric", month: "short", year: "numeric" });
-  const colorFase = { por_vencer: C.amber, gracia: C.err, bloqueada: C.err };
-  const textoFase = { por_vencer: "por vencer", gracia: "en gracia", bloqueada: "bloqueado" };
+  const colorFase = { por_vencer: C.amber, dia_gracia: C.err, gracia: C.err, bloqueada: C.err };
+  const textoFase = { por_vencer: "por vencer", dia_gracia: "en gracia", gracia: "en gracia", bloqueada: "bloqueado" };
   return (
     <div style={{ marginBottom: 18, borderRadius: 10, border: `1px solid ${C.border}`, background: C.surface }}>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", padding: 12, alignItems: "center" }}>
         <div style={{ fontSize: 13, fontWeight: 700, flex: 1 }}><Ico n="ajustes" />Plataforma</div>
+        <Btn sm v={pendientesLista.length ? "pri" : "ghost"} onClick={() => setAbierto(abierto === "comprobantes" ? null : "comprobantes")} data-testid="btn-comprobantes"><Ico n="documento" />Comprobantes{pendientesLista.length ? ` (${pendientesLista.length})` : ""}</Btn>
         <Btn sm v="ghost" onClick={() => setAbierto(abierto === "venc" ? null : "venc")}>⏰ Vencimientos{avisar.length ? ` (${avisar.length})` : ""}</Btn>
         <Btn sm v="ghost" onClick={abrirPlanes}><Ico n="dinero" />Planes y precios</Btn>
         <Btn sm v="ghost" onClick={() => setAbierto(abierto === "cartera" ? null : "cartera")}><Ico n="maletin" />Cartera</Btn>
+        <Btn sm v="ghost" onClick={() => setAbierto(abierto === "pago" ? null : "pago")}><Ico n="dinero" />Datos de pago</Btn>
         <Btn sm v="ghost" onClick={() => setAbierto(abierto === "empresa" ? null : "empresa")}><Ico n="edificio" />Datos de Iskonex</Btn>
       </div>
       {abierto === "cartera" && <CarteraPanel colegios={colegios} />}
       {abierto === "empresa" && <EmpresaForm />}
+      {abierto === "pago" && <PagoForm />}
+      {abierto === "comprobantes" && <ComprobantesPanel pendientesLista={pendientesLista} colegios={colegios} session={session} onRefrescar={onRefrescar} />}
       {abierto === "venc" && (
         <div style={{ padding: "0 12px 12px" }}>
           {avisar.length === 0 && <div style={{ fontSize: 12, color: C.t2 }}>Ningún colegio está por vencer. <Ico n="ok" /></div>}
@@ -3587,7 +3859,8 @@ function SchoolPicker({ session, colegios, supers, onPick, onCreate, onMigrate, 
   const suspended = (c) => c.estado === "suspendido";
   const licDe = (c) => estadoLicencia(c.licencia);
   const sinLic = (c) => !isSuper && !licDe(c).puedeLeer;
-  const etiquetaLic = (c) => { const e = licDe(c); const f = (ms) => new Date(ms).toLocaleDateString("es-CO", { day: "numeric", month: "short", year: "numeric" }); if (e.fase === "sin_licencia") return null; const plan = PLANES[c.licencia?.plan]?.label || "—"; return { texto: `${plan} · ${e.fase === "bloqueada" ? "vencida" : e.fase === "gracia" ? "en gracia" : "vence"} ${f(e.vence)}`, color: e.fase === "vigente" ? C.t3 : e.fase === "por_vencer" ? C.amber : C.err }; };
+  const [pagandoId, setPagandoId] = useState(null);
+  const etiquetaLic = (c) => { const e = licDe(c); const f = (ms) => new Date(ms).toLocaleDateString("es-CO", { day: "numeric", month: "short", year: "numeric" }); if (e.fase === "sin_licencia") return null; const plan = PLANES[c.licencia?.plan]?.label || "—"; return { texto: `${plan} · ${e.fase === "bloqueada" ? "vencida" : e.fase === "gracia" || e.fase === "dia_gracia" ? "en gracia" : "vence"} ${f(e.vence)}`, color: e.fase === "vigente" ? C.t3 : e.fase === "por_vencer" ? C.amber : C.err }; };
   return (
     <div style={{ minHeight: "100vh", background: C.bg, color: C.text, fontFamily: "'Outfit','Segoe UI',system-ui,sans-serif", display: "flex", justifyContent: "center", padding: 24 }}>
       <div style={{ width: "100%", maxWidth: 620, margin: "auto 0" }}>
@@ -3595,7 +3868,7 @@ function SchoolPicker({ session, colegios, supers, onPick, onCreate, onMigrate, 
           <Logo size="md" />
           <div style={{ display: "flex", gap: 8 }}><BtnSoporte /><Btn sm v="ghost" onClick={onLogout}>Salir</Btn></div>
         </div>
-        {isSuper && <PanelSuper colegios={colegios} onGuardarPlanes={onGuardarPlanes} onRecordar={onRecordar} busy={busy} />}
+        {isSuper && <PanelSuper colegios={colegios} session={session} onRefrescar={onRefrescar} onGuardarPlanes={onGuardarPlanes} onRecordar={onRecordar} busy={busy} />}
         <div style={{ fontSize: 20, fontWeight: 800, marginBottom: 4 }}>Elige tu colegio</div>
         <div style={{ fontSize: 12, color: C.t2, marginBottom: 16 }}>{session.email}{isSuper ? " · Superadmin" : ""}</div>
         {msg && <div style={{ padding: "9px 14px", borderRadius: 8, marginBottom: 14, fontSize: 12, background: C.surface, border: `1px solid ${C.border}` }}>{msg}</div>}
@@ -3609,8 +3882,14 @@ function SchoolPicker({ session, colegios, supers, onPick, onCreate, onMigrate, 
                   <div style={{ fontSize: 14, fontWeight: 700 }}>{c.nombre || c.id} {suspended(c) && <span style={{ fontSize: 10, color: C.amber, fontWeight: 700 }}>· {etiquetaEstado(c.estado).toUpperCase()}</span>}</div>
                   <div style={{ fontSize: 11, color: C.t3 }}>{c.id}{c.role ? ` · ${ROLES[c.role]?.label || c.role}` : ""}</div>
                   {etiquetaLic(c) && <div style={{ fontSize: 11, color: etiquetaLic(c).color, marginTop: 2 }}><Ico n="llave" />{etiquetaLic(c).texto}</div>}
-                  {blocked && <div style={{ fontSize: 11, color: C.amber, marginTop: 4 }}>{sinLic(c) ? "Licencia vencida. Comunícate con Iskonex para renovarla." : "Acceso suspendido. Comunícate con el administrador de la plataforma."}</div>}
+                  {blocked && <div style={{ fontSize: 11, color: C.amber, marginTop: 4 }}>{sinLic(c) ? "Licencia vencida. Renuévala pagando y subiendo tu comprobante." : "Acceso suspendido. Comunícate con el administrador de la plataforma."}</div>}
                 </button>
+                {!isSuper && sinLic(c) && !suspended(c) && (
+                  <div style={{ padding: "0 14px 12px" }}>
+                    <Btn sm v={pagandoId === c.id ? "ghost" : "pri"} onClick={() => setPagandoId(pagandoId === c.id ? null : c.id)}><Ico n="dinero" />{pagandoId === c.id ? "Ocultar" : "Pagar / subir comprobante"}</Btn>
+                    {pagandoId === c.id && <div style={{ marginTop: 10 }}><PanelPago colegioId={c.id} colegioNombre={c.nombre || c.id} email={session.email} esAdmin={c.role === "admin"} abierto /></div>}
+                  </div>
+                )}
                 {isSuper && (
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: "0 14px 12px" }}>
                     <Btn sm v="ghost" disabled={busy} onClick={() => onExport(c)}><Ico n="descargar" />Exportar</Btn>
@@ -4079,10 +4358,11 @@ export default function App() {
   const licBloqueada = estLic.fase === "bloqueada";
   if (user && (school.blocked || licBloqueada) && !session.isSuper) return (
     <div style={{ minHeight: "100vh", background: C.bg, color: C.text, display: "flex", alignItems: "center", justifyContent: "center", padding: 24, fontFamily: "'Outfit','Segoe UI',system-ui,sans-serif" }}>
-      <div style={{ maxWidth: 420, textAlign: "center" }}>
+      <div style={{ maxWidth: 460, width: "100%", textAlign: "center" }}>
         <div style={{ fontSize: 40, marginBottom: 10 }}><Ico n={licBloqueada ? "llave" : "pausa"} size={44} strokeWidth={1.5} sinMargen /></div>
         <div style={{ fontSize: 18, fontWeight: 800, marginBottom: 8 }}>{licBloqueada ? "Licencia vencida" : "Acceso suspendido"}</div>
         <div style={{ fontSize: 13, color: C.t2, lineHeight: 1.6, marginBottom: 18 }}>{licBloqueada ? mensajeLicencia(estLic) : "El acceso de este colegio está suspendido o ya no tienes permisos. Tus datos se conservan. Comunícate con el administrador de la plataforma."}</div>
+        {licBloqueada && <div style={{ textAlign: "left", marginBottom: 18, background: C.card, border: `1px solid ${C.border}`, borderRadius: 12, padding: 14 }}><PanelPago colegioId={colegioId} colegioNombre={school.nombre || current?.nombre || ""} email={session.email} esAdmin={user.role === "admin"} /></div>}
         <div style={{ display: "flex", gap: 8, justifyContent: "center" }}><BtnSoporte /><Btn v="sec" onClick={doLogout}>Salir</Btn></div>
       </div>
     </div>
@@ -4172,8 +4452,9 @@ export default function App() {
         <Btn sm v="ghost" onClick={doLogout}>Salir</Btn>
       </header>
 
-      {["por_vencer", "gracia"].includes(estLic.fase) && (isAdmin || estLic.fase === "gracia") && (
-        <div style={{ background: estLic.fase === "gracia" ? tint(C.err, "18") : tint(C.amber, "18"), borderBottom: `1px solid ${tint(estLic.fase === "gracia" ? C.err : C.amber, "40")}`, padding: "6px 22px", fontSize: 12, color: estLic.fase === "gracia" ? C.err : C.amber, fontWeight: 600 }}>
+      {!session.isSuper && <AvisoLicencia est={estLic} colegioId={colegioId} colegioNombre={school.nombre || current?.nombre || ""} email={session.email} esAdmin={user.role === "admin"} />}
+      {["por_vencer", "dia_gracia", "gracia"].includes(estLic.fase) && (isAdmin || estLic.fase !== "por_vencer") && (
+        <div style={{ background: estLic.fase !== "por_vencer" ? tint(C.err, "18") : tint(C.amber, "18"), borderBottom: `1px solid ${tint(estLic.fase !== "por_vencer" ? C.err : C.amber, "40")}`, padding: "6px 22px", fontSize: 12, color: estLic.fase !== "por_vencer" ? C.err : C.amber, fontWeight: 600 }}>
           <Ico n="llave" />{mensajeLicencia(estLic)}
         </div>
       )}
@@ -4404,7 +4685,7 @@ export default function App() {
         {students.length > 0 && tab === "graphs" && <GraficosPanel students={students} conns={conns} surveys={surveys.filter((sv) => !sv.deleted)} responses={responsesVivas} />}
         {students.length > 0 && tab === "reports" && <ReportsPanel students={students} conns={conns} responses={responsesVivas} surveys={surveys} surveyFilter={activeFilter} />}
         {tab === "activity" && isAdmin && (<><PageHeader title="Registro de Actividad" subtitle="Auditoría completa de acciones del sistema" /><ActivityLog /></>)}
-        {tab === "settings" && isAdmin && <SettingsPanel licencia={licencia} nEstudiantes={students.length} />}
+        {tab === "settings" && isAdmin && <SettingsPanel licencia={licencia} nEstudiantes={students.length} colegioId={colegioId} colegioNombre={school.nombre || current?.nombre || ""} email={session.email} />}
         </ErrorBoundary>
       </main>
     </div>
