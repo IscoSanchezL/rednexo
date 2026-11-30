@@ -40,7 +40,7 @@ try {
 
   // 2) Completar datos de Iskonex (panel) y del colegio
   await p.click("button:has-text('Datos de Iskonex')");
-  const emp = { "Razón social *": "Iskonex S.A.S.", "NIT *": "900.111.222-3", "Representante legal *": "Ana Rep", "Cédula del representante *": "111", "Ciudad *": "Medellín", "Dirección *": "Calle 10 # 5-5", "Correo para notificaciones *": "legal@iskonex.co" };
+  const emp = { "Nombre completo del titular *": "Persona Prueba Pérez", "Cédula (C.C.) del titular *": "111", "NIT *": "111-2", "Nombre del establecimiento de comercio *": "Marca Prueba", "Ciudad *": "Medellín", "Dirección *": "Calle 10 # 5-5", "Correo para notificaciones *": "legal@iskonex.co" };
   for (const [k, v] of Object.entries(emp)) await campo(k).fill(v);
   await p.click("button:has-text('Guardar datos de Iskonex')"); await msg("Datos guardados");
   await p.click("button:has-text('Datos de Iskonex')");
@@ -61,7 +61,7 @@ try {
   const c2 = cts[1];
   h = (await impresos()).at(-1) || "";
   check(c2.plan === "estandar" && c2.precioFinal === 2520000 && c2.maxEstudiantes === 800 && /^RN-\d{4}-002$/.test(c2.numero), "contrato 2: plan, valor, tope y número consecutivo");
-  check(!h.includes("PENDIENTE") && h.includes("Iskonex S.A.S.") && h.includes("Colegio CT S.A.") && h.includes("800 estudiantes") && h.includes("$2.520.000 COP"), "el contrato completo trae los datos de ambas partes, el plan y el valor, sin pendientes");
+  check(!h.includes("PENDIENTE") && h.includes("Persona Prueba Pérez") && h.includes("Marca Prueba") && h.includes("Colegio CT S.A.") && h.includes("800 estudiantes") && h.includes("$2.520.000 COP"), "el contrato completo trae los datos de ambas partes, el plan y el valor, sin pendientes");
 
   // 4) Firmar, pagar y activar
   await fila(c2.numero).locator("button:has-text('Marcar firmado')").click();

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { generarContratoHTML, faltantes, CAMPOS_EMPRESA, CAMPOS_COLEGIO, numeroContrato, precioConDescuento, escapeHtml, CLAUSULAS, CONTRATO_VERSION } from "../src/lib/contrato.js";
 import { validarPago, resumenPagos, carteraGeneral, entradaHistorial } from "../src/lib/gestion.js";
 
-const empresa = { razonSocial: "Iskonex S.A.S.", nit: "900.123.456-7", representante: "Ana Pérez", cedulaRep: "123", ciudad: "Medellín", direccion: "Calle 1", correo: "legal@iskonex.co" };
+const empresa = { razonSocial: "Persona Prueba Pérez", cedula: "123456", nit: "123456-7", establecimiento: "Marca Prueba", ciudad: "Montenegro, Quindío", direccion: "Calle 1", correo: "legal@iskonex.co" };
 const colegio = { razonSocial: "Colegio San José", nit: "800.111.222-3", representante: "Luis Gómez", cedulaRep: "456", ciudad: "Bogotá", direccion: "Cra 2", correo: "rectoria@sj.edu.co" };
 const contrato = { numero: "RN-2026-001", plan: "basico", precio: 1200000, descuentoPct: 0, inicio: Date.UTC(2026, 0, 15), meses: 12 };
 
@@ -11,12 +11,12 @@ test("contrato completo: sin pendientes y con los datos de plan, precio y vigenc
   const r = generarContratoHTML({ empresa, colegio, contrato });
   assert.deepEqual(r.faltan, []);
   assert.doesNotMatch(r.html, /PENDIENTE/);
-  for (const t of ["Iskonex S.A.S.", "Colegio San José", "Básico", "300 estudiantes", "$1.200.000 COP", "15 de enero de 2026", "15 de enero de 2027", "RN-2026-001", CONTRATO_VERSION, "NO se renueva automáticamente", "RESPONSABLE", "ENCARGADO", "calendario de gracia", "más desde el bloqueo"])
+  for (const t of ["Persona Prueba Pérez", "Marca Prueba", "Colegio San José", "Básico", "300 estudiantes", "$1.200.000 COP", "15 de enero de 2026", "15 de enero de 2027", "RN-2026-001", CONTRATO_VERSION, "NO se renueva automáticamente", "RESPONSABLE", "ENCARGADO", "calendario de gracia", "más desde el bloqueo"])
     assert.ok(r.html.includes(t), "falta: " + t);
 });
 test("sin datos de Iskonex: queda como borrador con marcas pendientes y lo dice", () => {
   const r = generarContratoHTML({ empresa: {}, colegio, contrato });
-  assert.ok(r.faltan.includes("Iskonex: NIT") && r.faltan.includes("Iskonex: Representante legal"));
+  assert.ok(r.faltan.includes("Iskonex: NIT") && r.faltan.includes("Iskonex: Nombre completo del titular") && r.faltan.includes("Iskonex: Cédula (C.C.) del titular") && r.faltan.includes("Iskonex: Nombre del establecimiento de comercio") && !r.faltan.some((x) => /Representante legal/.test(x) && x.startsWith("Iskonex")));
   assert.match(r.html, /BORRADOR — datos pendientes/);
   assert.match(r.html, /\[PENDIENTE/);
 });
@@ -92,4 +92,14 @@ test("el contrato dice que el valor no incluye IVA (proveedor no responsable)", 
   const h = generarContratoHTML({ empresa, colegio, contrato }).html;
   assert.match(h, /no es responsable del impuesto sobre las ventas \(IVA\)/);
   assert.doesNotMatch(h, /más IVA/);
+});
+
+test("proveedor persona natural: nombre, C.C., NIT y establecimiento en el contrato; la matrícula solo si se escribe", () => {
+  const h = generarContratoHTML({ empresa, colegio, contrato }).html;
+  assert.match(h, /<b>Persona Prueba Pérez<\/b>, con C\.C\. <b>123456<\/b> y NIT <b>123456-7<\/b>, persona natural propietaria del establecimiento de comercio <b>Marca Prueba<\/b> \(en adelante, EL PROVEEDOR\)/);
+  assert.match(h, /Establecimiento de comercio<\/td><td>Marca Prueba/);
+  assert.doesNotMatch(h, /Matrícula mercantil/);
+  assert.match(generarContratoHTML({ empresa: { ...empresa, matricula: "303060" }, colegio, contrato }).html, /Matrícula mercantil<\/td><td>303060/);
+  assert.match(h, /EL PROVEEDOR<br><b>Persona Prueba Pérez<\/b><br>C\.C\. 123456/);
+  assert.doesNotMatch(h.match(/<table class="p"><tr><th colspan="2">EL PROVEEDOR.*?<\/table>/)[0], /Representante/, "el proveedor no tiene representante legal");
 });
