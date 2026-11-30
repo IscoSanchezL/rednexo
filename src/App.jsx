@@ -3034,7 +3034,7 @@ function LicenciaCard({ licencia, nEstudiantes, colegioId, colegioNombre, email 
   if (est.fase === "sin_licencia") return null;
   const plan = PLANES[licencia.plan];
   const f = (ms) => new Date(ms).toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" });
-  const costo = licencia.plan === "piloto" ? "Gratis (piloto)" : plan?.precio ? `$${plan.precio.toLocaleString("es-CO")} COP + IVA` : "A convenir";
+  const costo = licencia.plan === "piloto" ? "Gratis (piloto)" : plan?.precio ? `$${plan.precio.toLocaleString("es-CO")} COP` : "A convenir";
   const filas = [["Plan", plan ? plan.label : "—"], ["Estudiantes", `${nEstudiantes}${licencia.maxEstudiantes ? ` de ${licencia.maxEstudiantes}` : " (sin tope)"}`], ["Costo anual", costo], ["Vigencia", `hasta el ${f(est.vence)}`]];
   return (
     <Card style={{ marginBottom: 14 }}>
@@ -3746,7 +3746,7 @@ function GestionColegio({ colegio, session, onCerrar, onCambio }) {
           <Inp label="Descuento %" value={fc.descuento} onChange={(v) => setFc({ ...fc, descuento: v })} />
           <Inp label="Inicio de vigencia" type="date" value={fc.inicio} onChange={(v) => setFc({ ...fc, inicio: v })} />
         </div>
-        <div style={{ fontSize: 12, margin: "8px 0" }}>Valor del contrato (12 meses): <b>{precioFinal ? copTxt(precioFinal) : "a convenir"}</b>{Number(fc.descuento) > 0 ? ` (lista ${copTxt(precioLista)})` : ""} + IVA</div>
+        <div style={{ fontSize: 12, margin: "8px 0" }}>Valor del contrato (12 meses): <b>{precioFinal ? copTxt(precioFinal) : "a convenir"}</b>{Number(fc.descuento) > 0 ? ` (lista ${copTxt(precioLista)})` : ""}</div>
         <Btn v="pri" sm onClick={generar}><Ico n="documento" />Generar e imprimir contrato</Btn>
         <div style={{ marginTop: 12 }}>
           {contratos.length === 0 && <div style={{ fontSize: 12, color: C.t3 }}>Todavía no hay contratos para este colegio.</div>}

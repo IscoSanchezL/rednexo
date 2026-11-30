@@ -87,3 +87,9 @@ test("el contrato no promete factura electrónica mientras no se pueda emitir", 
   const h = generarContratoHTML({ empresa, colegio, contrato }).html;
   assert.doesNotMatch(h, /factura/i);
 });
+
+test("el contrato dice que el valor no incluye IVA (proveedor no responsable)", () => {
+  const h = generarContratoHTML({ empresa, colegio, contrato }).html;
+  assert.match(h, /no es responsable del impuesto sobre las ventas \(IVA\)/);
+  assert.doesNotMatch(h, /más IVA/);
+});
