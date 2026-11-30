@@ -89,7 +89,7 @@ try {
   const c1 = cts[0];
   await fila(c1.numero).locator("button:has-text('Borrar')").click();
   check(!!(await until(async () => !(await leer("colegios/col-ct/contratos")).some((c) => c.id === c1.id))), "«Borrar» elimina un contrato emitido");
-  check((await leer("auditoria")).some((a) => a.accion === "eliminar_contrato" && a.numero === c1.numero), "el borrado queda en la bitácora");
+  check(!!(await until(async () => (await leer("auditoria")).some((a) => a.accion === "eliminar_contrato" && a.numero === c1.numero))), "el borrado queda en la bitácora");
   check((await leer("colegios/col-ct/contratos")).some((c) => c.id === c2.id), "el otro contrato sigue ahí");
 
   // 5) Cartera
