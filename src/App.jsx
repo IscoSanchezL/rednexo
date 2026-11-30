@@ -23,10 +23,12 @@ import { plantillaCSV, PLANTILLA_NOMBRE, parsearImportacion, planImportacion } f
 import { plantillaEncuestaCSV, PLANTILLA_ENCUESTA_NOMBRE, buildTemplateSurvey, countTipos, exportSurveyJSON, surveyToCSV, surveyFileName, parseSurveyImport } from "./lib/surveys";
 import { aMs, estadoLicencia, mensajeLicencia, renovar, licenciaNueva, excedeTope, PLANES, etiquetaPlan, aplicarPlan, validarPlanes, aplicarPlanes, porAvisar, recordatorio, avisoLicencia, debeMostrarAviso, registrarAviso, DIAS_GRACIA } from "./lib/licencia";
 import { MEDIOS_COMPROBANTE, TIPOS_IMAGEN, MAX_IMAGEN, validarComprobante, tamanoReducido, aprobacion, ESTADO_COMPROBANTE, filasPago } from "./lib/comprobantes";
+import { renderReciboHTML } from "./lib/recibo";
+import { prepararRecibo } from "./lib/recibosDb";
 import { CAMPOS_EMPRESA, CAMPOS_COLEGIO, faltantes, precioConDescuento, numeroContrato, generarContratoHTML, CONTRATO_VERSION } from "./lib/contrato";
 import { MEDIOS_PAGO, validarPago, resumenPagos, carteraGeneral, entradaHistorial } from "./lib/gestion";
 import { COLEGIO_GESTION, COLEGIO_SUBCOLLECTIONS, buildExport, exportFileName, confirmaEliminar, etiquetaEstado } from "./lib/export";
-import { Timestamp, collection, doc, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, updateDoc, serverTimestamp, query, orderBy, collectionGroup, where, writeBatch, deleteField, addDoc, limit } from "firebase/firestore";
+import { Timestamp, collection, doc, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, updateDoc, serverTimestamp, query, orderBy, collectionGroup, where, writeBatch, deleteField, addDoc, limit, runTransaction } from "firebase/firestore";
 
 // ═══════════════════════════════════════
 // REDNEXO — Inteligencia Sociométrica
@@ -2846,6 +2848,24 @@ function ComprobantesDelColegio({ colegioId }) {
   );
 }
 
+/** Recibos de pago del colegio (solo su administrador puede leerlos). */
+function RecibosDelColegio({ colegioId }) {
+  const [lista, setLista] = useState([]);
+  useEffect(() => onSnapshot(query(collection(db, "recibos"), where("colegioId", "==", colegioId)), (s) => setLista(s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => b.consecutivo - a.consecutivo)), () => setLista([])), [colegioId]);
+  if (!lista.length) return null;
+  return (
+    <div data-testid="recibos-colegio" style={{ marginTop: 12, fontSize: 12 }}>
+      <div style={{ fontSize: 11, color: C.t3, textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 4 }}>Tus recibos de pago</div>
+      {lista.map((r) => (
+        <div key={r.id} style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", padding: "6px 0", borderTop: `1px solid ${C.border}` }}>
+          <span><b>{r.numero}</b> · {copTxt(r.valor)} · {fechaCorta(r.fechaPago)}</span>
+          <Btn sm v="ghost" onClick={() => imprimirHTML(renderReciboHTML(r))}><Ico n="documento" />Ver / descargar</Btn>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function FormComprobante({ colegioId, colegioNombre, email, onEnviado }) {
   const [f, setF] = useState({ medio: "nequi", referencia: "", valor: "", imagen: "" });
   const [msg, setMsg] = useState("");
@@ -2970,6 +2990,7 @@ function PagoForm() {
 function ComprobantesPanel({ pendientesLista, colegios, session, onRefrescar }) {
   const [msg, setMsg] = useState("");
   const [ver, setVer] = useState(null);
+  const [recibo, setRecibo] = useState(null);
   const [form, setForm] = useState({});
   const [busy, setBusy] = useState(false);
   const campo = (c, k, def) => form[c.id]?.[k] ?? def;
@@ -2978,17 +2999,33 @@ function ComprobantesPanel({ pendientesLista, colegios, session, onRefrescar }) 
     const colegio = colegios.find((x) => x.id === c.colegioId);
     if (!colegio) { setMsg("✕ No se encontró el colegio."); return; }
     const meses = Number(campo(c, "meses", 12));
-    const a = aprobacion({ comprobante: c, colegio, meses, valor: campo(c, "valor", c.valor ?? "") });
-    if (!a.ok) { setMsg("✕ " + a.errores[0]); return; }
-    if (!window.confirm(`¿Aprobar el pago de ${copTxt(a.valor)} y renovar «${colegio.nombre || colegio.id}» hasta el ${fechaCorta(a.vence)}?`)) return;
-    setBusy(true); setMsg("");
+    const valor = campo(c, "valor", c.valor ?? "");
+    const previa = aprobacion({ comprobante: c, colegio, meses, valor });
+    if (!previa.ok) { setMsg("✕ " + previa.errores[0]); return; }
+    setBusy(true); setMsg(""); setRecibo(null);
     try {
-      await updateDoc(doc(db, "colegios", colegio.id), { licencia: { ...a.licencia, vence: Timestamp.fromMillis(a.vence) } });
-      await addDoc(collection(db, "colegios", colegio.id, "historial"), { ...entradaHistorial({ accion: "renovar_licencia", licencia: a.licencia, por: session.email }), creadoEn: serverTimestamp() });
-      await addDoc(collection(db, "colegios", colegio.id, "pagos"), { valor: a.valor, fecha: Timestamp.now(), medio: c.medio, referencia: c.referencia || "", factura: "", contratoId: null, nota: "Comprobante subido por el colegio", registradoPor: session.email, creadoEn: serverTimestamp() });
-      await updateDoc(doc(db, "comprobantes", c.id), { estado: "aprobado", valor: a.valor, revisadoPor: session.email, revisadoEn: serverTimestamp() });
-      await logAudit("aprobar_comprobante", colegio.id, session.email, { valor: a.valor });
-      setMsg(`✓ Aprobado: «${colegio.nombre || colegio.id}» renovado hasta el ${fechaCorta(a.vence)}.`);
+      const emp = await getDoc(doc(db, "plataforma", "empresa"));
+      const sinDatos = !emp.data()?.razonSocial || !emp.data()?.nit;
+      if (!window.confirm(`¿Aprobar el pago de ${copTxt(previa.valor)} y renovar «${colegio.nombre || colegio.id}» hasta el ${fechaCorta(previa.vence)}?` + (sinDatos ? "\n\nOjo: faltan tu nombre o NIT en «Datos de Iskonex»; el recibo saldría incompleto y no se puede corregir." : ""))) { setBusy(false); return; }
+      // Todo o nada: licencia, historial, pago, comprobante y recibo.
+      const r = await runTransaction(db, async (tx) => {
+        const cRef = doc(db, "comprobantes", c.id), colRef = doc(db, "colegios", colegio.id);
+        const [cSnap, colSnap] = await Promise.all([tx.get(cRef), tx.get(colRef)]);
+        if (cSnap.data()?.estado !== "pendiente") throw new Error("Este comprobante ya fue revisado.");
+        const a = aprobacion({ comprobante: c, colegio: { id: colegio.id, ...colSnap.data() }, meses, valor });
+        const pagoRef = doc(collection(db, "colegios", colegio.id, "pagos"));
+        const pago = { valor: a.valor, fecha: Timestamp.now(), medio: c.medio, referencia: c.referencia || "", factura: "", contratoId: null, nota: "Comprobante subido por el colegio", registradoPor: session.email, creadoEn: serverTimestamp() };
+        const rec = await prepararRecibo(tx, db, { colegioId: colegio.id, colegioNombre: colegio.nombre, pagoId: pagoRef.id, pago, licencia: a.licencia, por: session.email });
+        tx.update(colRef, { licencia: { ...a.licencia, vence: Timestamp.fromMillis(a.vence) } });
+        tx.set(doc(collection(db, "colegios", colegio.id, "historial")), { ...entradaHistorial({ accion: "renovar_licencia", licencia: a.licencia, por: session.email }), creadoEn: serverTimestamp() });
+        tx.set(pagoRef, pago);
+        tx.update(cRef, { estado: "aprobado", valor: a.valor, revisadoPor: session.email, revisadoEn: serverTimestamp() });
+        rec.escribir();
+        return { a, recibo: rec.recibo };
+      });
+      setRecibo(r.recibo);
+      setMsg(`✓ Aprobado: «${colegio.nombre || colegio.id}» renovado hasta el ${fechaCorta(r.a.vence)}. Recibo ${r.recibo.numero} generado.`);
+      await logAudit("aprobar_comprobante", colegio.id, session.email, { valor: r.a.valor });
       onRefrescar && (await onRefrescar());
     } catch (e) { setMsg("✕ No se pudo aprobar: " + e.message); }
     setBusy(false);
@@ -3007,6 +3044,7 @@ function ComprobantesPanel({ pendientesLista, colegios, session, onRefrescar }) 
   return (
     <div data-testid="panel-comprobantes" style={{ padding: "0 12px 12px", borderTop: `1px solid ${C.border}` }}>
       {msg && <div role="status" style={{ fontSize: 12, margin: "8px 0", color: msg.startsWith("✕") ? C.err : C.text }}>{msg}</div>}
+      {recibo && <div style={{ marginBottom: 8 }}><Btn sm v="pri" onClick={() => imprimirHTML(renderReciboHTML(recibo))}><Ico n="documento" />Ver recibo {recibo.numero}</Btn></div>}
       {pendientesLista.length === 0 && <div style={{ fontSize: 12, color: C.t2, marginTop: 10 }}>No hay comprobantes pendientes. <Ico n="ok" /></div>}
       {pendientesLista.map((c) => (
         <div key={c.id} data-testid="comprobante" style={{ padding: "10px 0", borderTop: `1px solid ${C.border}`, fontSize: 12 }}>
@@ -3043,6 +3081,7 @@ function LicenciaCard({ licencia, nEstudiantes, colegioId, colegioNombre, email 
         {filas.map(([k, v]) => <div key={k}><div style={{ fontSize: 10, color: C.t3, textTransform: "uppercase", letterSpacing: ".05em" }}>{k}</div><div style={{ fontSize: 13, fontWeight: 600 }}>{v}</div></div>)}
       </div>
       <div style={{ fontSize: 11, color: C.t3, marginTop: 8 }}>Para cambiar de plan, comunícate con Iskonex. Para renovar, paga y sube tu comprobante.</div>
+      <RecibosDelColegio colegioId={colegioId} />
       <div style={{ marginTop: 8 }}><Btn sm v={pagando ? "ghost" : "pri"} onClick={() => setPagando(!pagando)}><Ico n="dinero" />{pagando ? "Ocultar" : "Pagar / subir comprobante"}</Btn></div>
       {pagando && <div style={{ marginTop: 10 }}><PanelPago colegioId={colegioId} colegioNombre={colegioNombre} email={email} esAdmin abierto /></div>}
     </Card>
@@ -3685,6 +3724,23 @@ function GestionColegio({ colegio, session, onCerrar, onCambio }) {
     } catch (e) { mal(e); }
   };
   const reimprimir = (c) => imprimirHTML(generarContratoHTML({ empresa: c.datosEmpresa || {}, colegio: c.datosColegio || {}, contrato: { numero: c.numero, plan: c.plan, precio: c.precioLista, descuentoPct: c.descuentoPct, inicio: aMs(c.inicio), meses: c.meses }, logo: LOGO_CONTRATO }).html);
+  // El recibo se entrega con la licencia habilitada. Si ya existe, se devuelve el mismo.
+  const emitirRecibo = (pago, licenciaContrato) => runTransaction(db, async (tx) => {
+    const col = await tx.get(doc(db, "colegios", colegio.id));
+    const licencia = licenciaContrato || col.data()?.licencia;
+    if (!estadoLicencia(licencia).puedeLeer || !licencia) throw new Error("Habilita primero la licencia.");
+    const r = await prepararRecibo(tx, db, { colegioId: colegio.id, colegioNombre: colegio.nombre, pagoId: pago.id, pago, licencia, por: session.email });
+    r.escribir();
+    return r.recibo;
+  });
+  const verRecibo = async (p) => {
+    try {
+      const c = contratos.find((x) => x.id === p.contratoId);
+      if (c && c.estado !== "activo") { mal("El recibo sale al activar la licencia de ese contrato."); return; }
+      const r = await emitirRecibo(p, c ? { plan: c.plan, vence: aMs(c.fin), maxEstudiantes: c.maxEstudiantes } : null);
+      imprimirHTML(renderReciboHTML(r)); ok(`Recibo ${r.numero} disponible para el colegio.`);
+    } catch (e) { mal(e); }
+  };
   const pagadoDe = (c) => resumenPagos(pagos.filter((p) => p.contratoId === c.id)).total;
   const firmar = async (c) => {
     const falta = [...faltantes(CAMPOS_EMPRESA, c.datosEmpresa || {}).map((x) => "Iskonex: " + x), ...faltantes(CAMPOS_COLEGIO, c.datosColegio || {}).map((x) => "Colegio: " + x)];
@@ -3709,16 +3765,28 @@ function GestionColegio({ colegio, session, onCerrar, onCambio }) {
       await addDoc(collection(db, "colegios", colegio.id, "historial"), { ...entradaHistorial({ accion: "contrato", licencia: lic, por: session.email, contratoId: c.id, descuentoPct: c.descuentoPct }), creadoEn: serverTimestamp() });
       await updateDoc(cdocRef("contratos", c.id), { estado: "activo", activadoEn: serverTimestamp() });
       await logAudit("activar_licencia", colegio.id, session.email, { numero: c.numero });
-      ok(`Licencia activada hasta el ${fechaCorta(lic.vence)}.`); await cargar(); onCambio && onCambio();
+      let aviso = `Licencia activada hasta el ${fechaCorta(lic.vence)}.`;
+      try {
+        for (const p of pagos.filter((x) => x.contratoId === c.id)) aviso += ` Recibo ${(await emitirRecibo(p, lic)).numero} generado.`;
+      } catch (e) { aviso += " No se pudo generar el recibo: hazlo desde Pagos."; }
+      ok(aviso); await cargar(); onCambio && onCambio();
     } catch (e) { mal(e); }
   };
   const registrarPago = async () => {
     const v = validarPago(fp);
     if (!v.ok) { setMsg("✕ " + v.errores[0]); return; }
     try {
-      await addDoc(collection(db, "colegios", colegio.id, "pagos"), { valor: v.pago.valor, fecha: Timestamp.fromMillis(v.pago.fechaMs), medio: v.pago.medio, referencia: v.pago.referencia, factura: v.pago.factura, contratoId: v.pago.contratoId, nota: v.pago.nota, registradoPor: session.email, creadoEn: serverTimestamp() });
+      const pago = { valor: v.pago.valor, fecha: Timestamp.fromMillis(v.pago.fechaMs), medio: v.pago.medio, referencia: v.pago.referencia, factura: v.pago.factura, contratoId: v.pago.contratoId, nota: v.pago.nota, registradoPor: session.email, creadoEn: serverTimestamp() };
+      const ref = await addDoc(collection(db, "colegios", colegio.id, "pagos"), pago);
       await logAudit("registrar_pago", colegio.id, session.email, { valor: v.pago.valor });
-      setFp({ ...fp, valor: "", referencia: "", factura: "", nota: "" }); ok("Pago registrado."); await cargar();
+      // Recibo automático solo si el pago es de un contrato cuya licencia ya está activa.
+      let aviso = "Pago registrado.";
+      const c = contratos.find((x) => x.id === pago.contratoId);
+      if (c?.estado === "activo") {
+        try { aviso += ` Recibo ${(await emitirRecibo({ ...pago, id: ref.id }, { plan: c.plan, vence: aMs(c.fin), maxEstudiantes: c.maxEstudiantes })).numero} generado.`; }
+        catch (e) { aviso += " No se pudo generar el recibo: usa el botón «Recibo»."; }
+      }
+      setFp({ ...fp, valor: "", referencia: "", factura: "", nota: "" }); ok(aviso); await cargar();
     } catch (e) { mal(e); }
   };
 
@@ -3775,7 +3843,7 @@ function GestionColegio({ colegio, session, onCerrar, onCambio }) {
         <div style={{ marginTop: 12, fontSize: 12 }}>
           <div style={{ fontWeight: 700, marginBottom: 4 }}>Total pagado: {copTxt(resumenPagos(pagos).total)}</div>
           {pagos.length === 0 && <div style={{ color: C.t3 }}>Sin pagos registrados.</div>}
-          {pagos.map((p) => <div key={p.id} style={{ padding: "6px 0", borderTop: `1px solid ${C.border}` }}><b>{copTxt(p.valor)}</b> · {fechaCorta(aMs(p.fecha))} · {MEDIOS_PAGO[p.medio] || p.medio}{p.factura ? ` · factura ${p.factura}` : ""}{p.referencia ? ` · ${p.referencia}` : ""}{p.contratoId ? ` · ${contratos.find((c) => c.id === p.contratoId)?.numero || ""}` : ""}<span style={{ color: C.t3 }}> · {p.registradoPor}</span></div>)}
+          {pagos.map((p) => <div key={p.id} style={{ padding: "6px 0", borderTop: `1px solid ${C.border}` }}><b>{copTxt(p.valor)}</b> · {fechaCorta(aMs(p.fecha))} · {MEDIOS_PAGO[p.medio] || p.medio}{p.factura ? ` · factura ${p.factura}` : ""}{p.referencia ? ` · ${p.referencia}` : ""}{p.contratoId ? ` · ${contratos.find((c) => c.id === p.contratoId)?.numero || ""}` : ""}<span style={{ color: C.t3 }}> · {p.registradoPor}</span> <Btn sm v="ghost" onClick={() => verRecibo(p)}><Ico n="documento" />Recibo</Btn></div>)}
         </div>
       </div>)}
       {tab === "historial" && (<div style={{ fontSize: 12 }}>

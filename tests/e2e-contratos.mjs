@@ -80,6 +80,8 @@ try {
   check(!!lic && lic.maxEstudiantes === 800 && lic.precio === 2520000 && venceMs > Date.now() + 360 * 86400000 && venceMs < Date.now() + 372 * 86400000, "activar licencia fija plan, tope, precio con descuento y vencimiento a 12 meses");
   const hist = await until(async () => { const x = await leer("colegios/col-ct/historial"); return x.length ? x : null; });
   check(hist?.[0]?.accion === "contrato" && hist[0].plan === "estandar" && hist[0].contratoId === c2.id, "queda en el historial del colegio");
+  const rec = await until(async () => { const x = await leer("recibos"); return x.length ? x : null; });
+  check(rec?.length === 1 && rec[0].colegioId === "col-ct" && rec[0].referencia === "TR-123" && rec[0].cliente.nit === "800.555.666-1" && rec[0].vendedor.nombre === "Persona Prueba Pérez", "al activar la licencia se genera el recibo del pago");
   await p.click("button:has-text('Historial')");
   check(await msg("Contrato activado"), "el historial se ve en pantalla");
 
