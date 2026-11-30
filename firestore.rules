@@ -266,6 +266,13 @@ service cloud.firestore {
         || (signedIn() && isMember(resource.data.colegioId) && memberRole(resource.data.colegioId) == 'admin' && licLectura(resource.data.colegioId));
       allow update, delete: if isSuper();
     }
+    // Recibos de pago: los emite el superadmin; el administrador del colegio solo lee los suyos. No se editan ni se borran.
+    match /recibos/{id} {
+      allow create: if isSuper();
+      allow read: if isSuper()
+        || (signedIn() && isMember(resource.data.colegioId) && memberRole(resource.data.colegioId) == 'admin' && licLectura(resource.data.colegioId));
+      allow update, delete: if false;
+    }
     // Resto de la plataforma (datos legales de la empresa para el contrato): solo el superadmin.
     match /plataforma/{id} {
       allow read, write: if isSuper();

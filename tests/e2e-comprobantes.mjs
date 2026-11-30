@@ -96,6 +96,8 @@ try {
   check(hist.length === 1 && hist[0].accion === "renovar_licencia", "queda en el historial de licencia");
   const aud = await lista("auditoria"); check(aud.some((a) => a.accion === "aprobar_comprobante" && a.colegio === "col-v3"), "queda en la bitácora");
   check((await lista("comprobantes")).find((c) => c.colegioId === "col-v3").estado === "aprobado", "el comprobante queda aprobado");
+  let recibos = await lista("recibos");
+  check(recibos.length === 1 && recibos[0].numero === "RP-00001" && recibos[0].id === pagos[0].id && recibos[0].valor === 1200000 && recibos[0].vence === despues, "al aprobar se genera el recibo solo, ligado al pago y a la licencia");
   const otra = p.locator("[data-testid=comprobante]", { hasText: "Colegio col-bl" });
   await otra.locator("button:has-text('Rechazar')").click(); await p.waitForSelector("text=Comprobante rechazado", { timeout: 8000 });
   const rech = (await lista("comprobantes")).find((c) => c.colegioId === "col-bl");
@@ -115,6 +117,10 @@ try {
   await p.click("button:has-text('Config')"); await p.waitForSelector("text=Costo anual", { timeout: 8000 });
   await p.click("button:has-text('Pagar / subir comprobante')"); await p.waitForSelector("text=Aprobado", { timeout: 8000 });
   check(true, "en Config el administrador ve su comprobante «Aprobado»");
+  await p.evaluate(() => { window.__html = ""; window.open = () => ({ document: { write: (h) => { window.__html = h; }, close() {} }, focus() {}, print() {} }); });
+  await p.click("[data-testid=recibos-colegio] button:has-text('Ver / descargar')");
+  const html = await p.evaluate(() => window.__html);
+  check(html.includes("RP-00001") && html.includes("$1.200.000") && html.includes("Colegio col-v3"), "el administrador del colegio abre su recibo");
 } catch (e) { console.log("FALLÓ  excepción: " + e.message); failed++; }
 await b.close(); vite.kill(); await env.cleanup();
 console.log(failed ? `\n${failed} fallo(s)` : "\nComprobantes OK"); process.exit(failed ? 1 : 0);
