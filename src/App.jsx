@@ -3590,14 +3590,14 @@ function EmpresaForm({ onGuardado }) {
   const [v, setV] = useState({});
   const [msg, setMsg] = useState("");
   // Lo ya escrito no se pisa si la carga tarda.
-  useEffect(() => { getDoc(doc(db, "plataforma", "empresa")).then((d) => setV((cur) => ({ ...(d.exists() ? d.data() : {}), ...cur }))).catch(() => {}); }, []);
+  useEffect(() => { getDoc(doc(db, "plataforma", "empresa")).then((d) => setV((cur) => ({ ciudad: "Montenegro, Quindío", ...(d.exists() ? d.data() : {}), ...cur }))).catch(() => {}); }, []);
   const faltan = faltantes(CAMPOS_EMPRESA, v);
   const guardar = async () => {
     try { await setDoc(doc(db, "plataforma", "empresa"), v); setMsg("✓ Datos guardados."); onGuardado && onGuardado(v); } catch (e) { setMsg("✕ No se pudo guardar: " + e.message); }
   };
   return (
     <div style={{ padding: "0 12px 12px", borderTop: `1px solid ${C.border}` }}>
-      <div style={{ fontSize: 11, color: C.t2, margin: "10px 0" }}>Estos datos aparecen en el contrato como «EL PROVEEDOR». Mientras falten, el contrato sale como borrador con marcas «[PENDIENTE]» y no se puede marcar como firmado.</div>
+      <div style={{ fontSize: 11, color: C.t2, margin: "10px 0" }}>Estos datos aparecen en el contrato como «EL PROVEEDOR» (tú, persona natural, propietario del establecimiento Iskonex). Mientras falten, el contrato sale como borrador con marcas «[PENDIENTE]» y no se puede marcar como firmado.</div>
       <CamposForm campos={CAMPOS_EMPRESA} valores={v} onChange={setV} />
       {faltan.length > 0 && <div style={{ fontSize: 11, color: C.amber, marginTop: 8 }}>Pendiente: {faltan.join(", ")}.</div>}
       <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 10 }}><Btn v="pri" sm onClick={guardar}><Ico n="guardar" />Guardar datos de Iskonex</Btn>{msg && <span style={{ fontSize: 11 }}>{msg}</span>}</div>
