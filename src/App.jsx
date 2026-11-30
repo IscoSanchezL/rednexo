@@ -3034,7 +3034,7 @@ function LicenciaCard({ licencia, nEstudiantes, colegioId, colegioNombre, email 
   if (est.fase === "sin_licencia") return null;
   const plan = PLANES[licencia.plan];
   const f = (ms) => new Date(ms).toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" });
-  const costo = licencia.plan === "piloto" ? "Gratis (piloto)" : plan?.precio ? `$${plan.precio.toLocaleString("es-CO")} COP + IVA` : "A convenir";
+  const costo = licencia.plan === "piloto" ? "Gratis (piloto)" : plan?.precio ? `$${plan.precio.toLocaleString("es-CO")} COP` : "A convenir";
   const filas = [["Plan", plan ? plan.label : "—"], ["Estudiantes", `${nEstudiantes}${licencia.maxEstudiantes ? ` de ${licencia.maxEstudiantes}` : " (sin tope)"}`], ["Costo anual", costo], ["Vigencia", `hasta el ${f(est.vence)}`]];
   return (
     <Card style={{ marginBottom: 14 }}>
@@ -3590,14 +3590,14 @@ function EmpresaForm({ onGuardado }) {
   const [v, setV] = useState({});
   const [msg, setMsg] = useState("");
   // Lo ya escrito no se pisa si la carga tarda.
-  useEffect(() => { getDoc(doc(db, "plataforma", "empresa")).then((d) => setV((cur) => ({ ...(d.exists() ? d.data() : {}), ...cur }))).catch(() => {}); }, []);
+  useEffect(() => { getDoc(doc(db, "plataforma", "empresa")).then((d) => setV((cur) => ({ ciudad: "Montenegro, Quindío", ...(d.exists() ? d.data() : {}), ...cur }))).catch(() => {}); }, []);
   const faltan = faltantes(CAMPOS_EMPRESA, v);
   const guardar = async () => {
     try { await setDoc(doc(db, "plataforma", "empresa"), v); setMsg("✓ Datos guardados."); onGuardado && onGuardado(v); } catch (e) { setMsg("✕ No se pudo guardar: " + e.message); }
   };
   return (
     <div style={{ padding: "0 12px 12px", borderTop: `1px solid ${C.border}` }}>
-      <div style={{ fontSize: 11, color: C.t2, margin: "10px 0" }}>Estos datos aparecen en el contrato como «EL PROVEEDOR». Mientras falten, el contrato sale como borrador con marcas «[PENDIENTE]» y no se puede marcar como firmado.</div>
+      <div style={{ fontSize: 11, color: C.t2, margin: "10px 0" }}>Estos datos aparecen en el contrato como «EL PROVEEDOR» (tú, persona natural, propietario del establecimiento Iskonex). Mientras falten, el contrato sale como borrador con marcas «[PENDIENTE]» y no se puede marcar como firmado.</div>
       <CamposForm campos={CAMPOS_EMPRESA} valores={v} onChange={setV} />
       {faltan.length > 0 && <div style={{ fontSize: 11, color: C.amber, marginTop: 8 }}>Pendiente: {faltan.join(", ")}.</div>}
       <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 10 }}><Btn v="pri" sm onClick={guardar}><Ico n="guardar" />Guardar datos de Iskonex</Btn>{msg && <span style={{ fontSize: 11 }}>{msg}</span>}</div>
@@ -3746,7 +3746,7 @@ function GestionColegio({ colegio, session, onCerrar, onCambio }) {
           <Inp label="Descuento %" value={fc.descuento} onChange={(v) => setFc({ ...fc, descuento: v })} />
           <Inp label="Inicio de vigencia" type="date" value={fc.inicio} onChange={(v) => setFc({ ...fc, inicio: v })} />
         </div>
-        <div style={{ fontSize: 12, margin: "8px 0" }}>Valor del contrato (12 meses): <b>{precioFinal ? copTxt(precioFinal) : "a convenir"}</b>{Number(fc.descuento) > 0 ? ` (lista ${copTxt(precioLista)})` : ""} + IVA</div>
+        <div style={{ fontSize: 12, margin: "8px 0" }}>Valor del contrato (12 meses): <b>{precioFinal ? copTxt(precioFinal) : "a convenir"}</b>{Number(fc.descuento) > 0 ? ` (lista ${copTxt(precioLista)})` : ""}</div>
         <Btn v="pri" sm onClick={generar}><Ico n="documento" />Generar e imprimir contrato</Btn>
         <div style={{ marginTop: 12 }}>
           {contratos.length === 0 && <div style={{ fontSize: 12, color: C.t3 }}>Todavía no hay contratos para este colegio.</div>}

@@ -40,12 +40,12 @@ try {
 
   // 2) Completar datos de Iskonex (panel) y del colegio
   await p.click("button:has-text('Datos de Iskonex')");
-  const emp = { "Razón social *": "Iskonex S.A.S.", "NIT *": "900.111.222-3", "Representante legal *": "Ana Rep", "Cédula del representante *": "111", "Ciudad *": "Medellín", "Dirección *": "Calle 10 # 5-5", "Correo para notificaciones y facturación *": "legal@iskonex.co" };
+  const emp = { "Nombre completo del titular *": "Persona Prueba Pérez", "Cédula (C.C.) del titular *": "111", "NIT *": "111-2", "Nombre del establecimiento de comercio *": "Marca Prueba", "Ciudad *": "Medellín", "Dirección *": "Calle 10 # 5-5", "Correo para notificaciones *": "legal@iskonex.co" };
   for (const [k, v] of Object.entries(emp)) await campo(k).fill(v);
   await p.click("button:has-text('Guardar datos de Iskonex')"); await msg("Datos guardados");
   await p.click("button:has-text('Datos de Iskonex')");
   await p.click("button:has-text('Datos legales')");
-  const col = { "Razón social del colegio *": "Colegio CT S.A.", "NIT *": "800.555.666-1", "Representante legal (rector/a) *": "Luis Rector", "Cédula del representante *": "222", "Dirección *": "Cra 7 # 1-1", "Correo para notificaciones y facturación *": "rectoria@ct.edu.co" };
+  const col = { "Razón social del colegio *": "Colegio CT S.A.", "NIT *": "800.555.666-1", "Representante legal (rector/a) *": "Luis Rector", "Cédula del representante *": "222", "Dirección *": "Cra 7 # 1-1", "Correo para notificaciones *": "rectoria@ct.edu.co" };
   for (const [k, v] of Object.entries(col)) await campo(k).fill(v);
   await p.click("button:has-text('Guardar datos legales')"); await msg("Datos legales guardados");
   const legal = (await leer("colegios/col-ct/legal"))[0];
@@ -61,7 +61,7 @@ try {
   const c2 = cts[1];
   h = (await impresos()).at(-1) || "";
   check(c2.plan === "estandar" && c2.precioFinal === 2520000 && c2.maxEstudiantes === 800 && /^RN-\d{4}-002$/.test(c2.numero), "contrato 2: plan, valor, tope y número consecutivo");
-  check(!h.includes("PENDIENTE") && h.includes("Iskonex S.A.S.") && h.includes("Colegio CT S.A.") && h.includes("800 estudiantes") && h.includes("$2.520.000 COP"), "el contrato completo trae los datos de ambas partes, el plan y el valor, sin pendientes");
+  check(!h.includes("PENDIENTE") && h.includes("Persona Prueba Pérez") && h.includes("Marca Prueba") && h.includes("Colegio CT S.A.") && h.includes("800 estudiantes") && h.includes("$2.520.000 COP"), "el contrato completo trae los datos de ambas partes, el plan y el valor, sin pendientes");
 
   // 4) Firmar, pagar y activar
   await fila(c2.numero).locator("button:has-text('Marcar firmado')").click();
@@ -89,7 +89,7 @@ try {
   const c1 = cts[0];
   await fila(c1.numero).locator("button:has-text('Borrar')").click();
   check(!!(await until(async () => !(await leer("colegios/col-ct/contratos")).some((c) => c.id === c1.id))), "«Borrar» elimina un contrato emitido");
-  check((await leer("auditoria")).some((a) => a.accion === "eliminar_contrato" && a.numero === c1.numero), "el borrado queda en la bitácora");
+  check(!!(await until(async () => (await leer("auditoria")).some((a) => a.accion === "eliminar_contrato" && a.numero === c1.numero))), "el borrado queda en la bitácora");
   check((await leer("colegios/col-ct/contratos")).some((c) => c.id === c2.id), "el otro contrato sigue ahí");
 
   // 5) Cartera

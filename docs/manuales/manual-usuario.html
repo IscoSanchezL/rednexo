@@ -162,7 +162,7 @@
   </ol>
 
   <h3>Roles de usuario</h3>
-  <p>Si la licencia del colegio vence, todos los roles pasan a solo lectura durante un periodo de gracia (sección 14).</p>
+  <p>Si la licencia del colegio vence, todos los roles tienen un día más de acceso completo y luego 3 días de solo lectura (sección 14).</p>
   <table>
     <thead><tr><th>Rol</th><th>Qué puede hacer</th></tr></thead>
     <tbody>
@@ -569,16 +569,26 @@
   </ul>
 
   <h3>Licencia y vigencia</h3>
-  <p>El servicio se presta mediante una licencia con fecha de vencimiento, definida según el plan contratado por el colegio. Antes del vencimiento, los administradores ven un aviso en la parte superior de la plataforma. Si la licencia vence:</p>
+  <p>El servicio se presta mediante una licencia con fecha de vencimiento, definida según el plan contratado por el colegio. A medida que se acerca la fecha, la plataforma muestra una ventana de aviso con las opciones de pago y el botón para adjuntar el comprobante. Cualquier usuario puede cerrarla; solo el <b>administrador</b> del colegio puede adjuntar el comprobante.</p>
   <table>
-    <thead><tr><th>Periodo</th><th>Qué ocurre</th></tr></thead>
+    <thead><tr><th>Momento</th><th>Acceso</th><th>Ventana de aviso</th></tr></thead>
     <tbody>
-      <tr><td>Vigente</td><td>Uso normal de todas las funciones.</td></tr>
-      <tr><td>Periodo de gracia (1 día completo + 3 de solo lectura)</td><td>La plataforma queda en solo lectura: se puede consultar y descargar, pero no crear ni modificar. Las encuestas dejan de recibir respuestas.</td></tr>
-      <tr><td>Vencida</td><td>El acceso se bloquea. Los datos se conservan durante el periodo de retención acordado y se recuperan al renovar.</td></tr>
+      <tr><td>Más de 3 días antes</td><td>Completo</td><td>No aparece (los administradores ven un aviso en la parte superior desde 30 días antes).</td></tr>
+      <tr><td>3 días antes</td><td>Completo</td><td>3 veces al día</td></tr>
+      <tr><td>2 días antes</td><td>Completo</td><td>5 veces al día</td></tr>
+      <tr><td>Último día, y el día de gracia posterior</td><td>Completo</td><td>10 veces al día</td></tr>
+      <tr><td>Los 3 días siguientes</td><td>Solo lectura: se puede consultar y descargar, pero no crear ni modificar. Las encuestas dejan de recibir respuestas.</td><td>10 veces al día</td></tr>
+      <tr><td>Después</td><td>Bloqueado. Los datos se conservan durante el periodo de retención acordado y se recuperan al renovar.</td><td>Pantalla «Licencia vencida», con las opciones de pago y el botón para adjuntar el comprobante.</td></tr>
     </tbody>
   </table>
-  <p>El número de estudiantes de cada plan funciona como referencia: si el colegio lo supera, la plataforma avisa, pero no bloquea el uso. Para renovar o cambiar de plan, comuníquese con Iskonex.</p>
+  <h3>Cómo renovar: pago y comprobante</h3>
+  <ol>
+    <li>Pague por la opción que prefiera (transferencia a llave, Nequi o Daviplata). Los datos de pago aparecen en la ventana de aviso, en <b>Config → Licencia</b> y en la pantalla «Licencia vencida».</li>
+    <li>El administrador pulsa <b>Adjuntar comprobante de pago</b> (o <b>Pagar / subir comprobante</b> en Config), elige cómo pagó, escribe la referencia y adjunta una foto o captura del comprobante. No incluya datos de estudiantes.</li>
+    <li>Iskonex recibe un aviso, verifica el ingreso y habilita la licencia. El estado del envío aparece en la misma pantalla: <b>En revisión</b>, <b>Aprobado</b> o <b>Rechazado</b> (con el motivo).</li>
+  </ol>
+  <p>Un colegio con la licencia vencida también puede subir su comprobante desde la pantalla «Licencia vencida». Al aprobarse, todo vuelve a funcionar al instante.</p>
+  <p>El número de estudiantes de cada plan funciona como referencia: si el colegio lo supera, la plataforma avisa, pero no bloquea el uso. Para cambiar de plan, comuníquese con Iskonex.</p>
 
   <h3>Soporte técnico</h3>
   <p>El botón <b>Soporte</b> del encabezado abre un formulario con tipo de solicitud, urgencia, asunto y descripción. Al enviarlo recibe un número de seguimiento. Para agilizar la atención, describa qué intentaba hacer, qué esperaba y qué ocurrió realmente.</p>
@@ -608,7 +618,7 @@
     <dt>Densidad</dt><dd>Proporción de conexiones existentes frente a las posibles en un grupo.</dd>
     <dt>Perfil o rol</dt><dd>Clasificación orientativa de un estudiante según lo que recibe del grupo.</dd>
     <dt>Aplicación</dt><dd>Cada vez que se responde una encuesta con un grupo. Dos aplicaciones de las mismas preguntas permiten comparar.</dd>
-    <dt>Periodo de gracia</dt><dd>Tiempo posterior al vencimiento de la licencia en el que la plataforma funciona solo en lectura.</dd>
+    <dt>Periodo de gracia</dt><dd>Tiempo posterior al vencimiento de la licencia: un día con acceso completo y tres días en solo lectura.</dd>
   </dl>
 </section>
 
